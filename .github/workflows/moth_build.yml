@@ -1,0 +1,63 @@
+# AshanCore build (branch moth-ledger only).
+# Download: Actions -> "Moth Ledger Build" -> newest run -> Artifacts -> AshanCore.
+# The zip is laid out like Data: SKSE\Plugins\AshanCore.dll (+ .pdb for crash logs).
+
+name: Moth Ledger Build
+
+on:
+  push:
+    branches:
+      - moth-ledger
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: CMake and Ninja
+        uses: lukka/get-cmake@latest
+
+      - name: vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: 00c5775211f45cd08b37fce0484b4cb940e422ab
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            --toolchain "$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Stage
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package/SKSE/Plugins | Out-Null
+          Copy-Item build/AshanCore.dll package/SKSE/Plugins/
+          Copy-Item build/AshanCore.pdb package/SKSE/Plugins/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: AshanCore
+          path: package/
+          if-no-files-found: error
