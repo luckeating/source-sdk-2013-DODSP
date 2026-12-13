@@ -1,6 +1,8 @@
 # AshanCore build (branch moth-ledger only).
 # Download: Actions -> "Moth Ledger Build" -> newest run -> Artifacts -> AshanCore.
 # The zip is laid out like Data: SKSE\Plugins\AshanCore.dll (+ .pdb for crash logs).
+# Every successful build is also committed to the branch moth-ledger-out (same layout plus
+# BUILD.txt with the run number, source commit and md5s), so it can be fetched with plain git.
 
 name: Moth Ledger Build
 
@@ -13,6 +15,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write   # to push the build to moth-ledger-out
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,3 +65,32 @@ jobs:
           name: AshanCore
           path: package/
           if-no-files-found: error
+
+      - name: Publish to moth-ledger-out
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$url" moth-ledger-out >/dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch moth-ledger-out "$url" out
+          else
+            git init --quiet out
+            git -C out checkout --quiet --orphan moth-ledger-out
+            git -C out remote add origin "$url"
+          fi
+          rm -rf out/SKSE
+          cp -r package/SKSE out/
+          {
+            echo "build: Moth Ledger Build #${GITHUB_RUN_NUMBER}"
+            echo "source commit: ${GITHUB_SHA}"
+            echo "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            (cd out && md5sum SKSE/Plugins/*)
+          } > out/BUILD.txt
+          cd out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit --quiet -m "AshanCore build #${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"
+          git push --quiet origin moth-ledger-out
