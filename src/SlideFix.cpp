@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 
@@ -100,7 +101,7 @@ namespace Ashan::SlideFix
 		// by tracing the hull down 2 units and reading the hit FACE's normal (CategorizePosition). Havok contact normals
 		// at convex corners are blends of the two faces (a 0/50-degree ramp lip read 37.5 = "walkable", the 0.1.5
 		// lip hang), so contacts can't own this. Rays can: a ray hit returns the real face normal.
-		// 9 rays straight down (foot centre + 8 points just inside the 18-unit flat bottom), from 4 u above the feet,
+		// 17 rays straight down (foot centre + 16 around the footprint's edge, see kRadius), from 4 u above the feet,
 		// with the controller's own collision filter (sees what the player collides with, not the player).
 		// How deep a hit may be and still be "under the feet" depends on its slope: a flat bottom resting on a face
 		// tilted by t touches it with one rim point, so the rest of the footprint stands up to 2r tan(t) above it
@@ -129,6 +130,8 @@ namespace Ashan::SlideFix
 		std::atomic<int> g_lastGround{ 0 };
 		std::atomic<bool> g_probeFailLogged{ false };
 
+		RE::hkpCharacterProxy* GetProxy(RE::bhkCharacterController* a_c);
+
 		GroundProbe ProbeGround(RE::bhkCharacterController* a_c)
 		{
 			GroundProbe r;
@@ -140,7 +143,18 @@ namespace Ashan::SlideFix
 			RE::CFilter filter;
 			a_c->GetCollisionFilterInfo(filter);
 			const auto      feet = player->GetPosition();
-			constexpr float kRadius = 16.0f, kAbove = 4.0f, kBelow = 130.0f, kSlack = 6.0f, kHullRadius = 18.0f;
+			constexpr float kAbove = 4.0f, kBelow = 130.0f, kSlack = 6.0f;
+			constexpr int   kRing = 16;
+			// The footprint Havok actually stands on: hull radius + the proxy's keep distance (it holds the hull that
+			// far off every surface, so a corner up to ~3.5 u beyond the rim still supports it). 0.1.8 cast at 16 u
+			// (inside the 18 u rim, 45 deg apart): on a ramp lip the corner held the player while every ray already
+			// saw the face below - "steep", in the air, yet not falling; air control then drifted the player
+			// sideways along the lip at the 53 u/s cap until they fell off its end (0.1.8 lab, 11:51:59, 11:52:46).
+			const float hullRadius = (a_c->radius > 0.0f ? a_c->radius * kHavokToGame : 18.0f);
+			const auto* proxy = GetProxy(a_c);
+			const float keep = proxy ? (std::clamp)(proxy->keepDistance * kHavokToGame, 0.0f, 8.0f) : 3.5f;
+			const float kRadius = hullRadius + keep;
+			const float kHullRadius = hullRadius;
 			constexpr float k = 1.0f / kHavokToGame;
 			float           sx = 0.0f, sy = 0.0f, sz = 0.0f, wx = 0.0f, wy = 0.0f, wz = 0.0f;
 			int             answered = 0;
@@ -150,10 +164,10 @@ namespace Ashan::SlideFix
 			// 15 times a second (0.1.7 lab, 11:39:20).
 			const bool  grounded = g_lastGround.load() == static_cast<int>(Ground::kWalkable);
 			const float walkSlack = grounded ? (std::max)(kSlack, a_c->unk30C * kHavokToGame) : kSlack;
-			for (int i = 0; i < 9; ++i) {
+			for (int i = 0; i <= kRing; ++i) {
 				float ox = 0.0f, oy = 0.0f;
 				if (i > 0) {
-					const float a = (i - 1) * (std::numbers::pi_v<float> / 4.0f);
+					const float a = (i - 1) * (2.0f * std::numbers::pi_v<float> / kRing);
 					ox = kRadius * std::cos(a);
 					oy = kRadius * std::sin(a);
 				}
@@ -515,6 +529,47 @@ namespace Ashan::SlideFix
 		//  Clip: whatever horizontal velocity still points INTO the face is removed, so pushing into the slope
 		//  gains nothing; sliding down and strafing along the face are kept. No surfing: speed across the face
 		//  is capped at the air cap. Havok then slides the player down the face.
+		// Guard: a slide must go DOWN. If the rays see only steep ground but something (a corner inside Havok's keep
+		// distance) has held the player from descending for 0.3 s, nudge them off it down the face (60 u/s) - in
+		// Source nothing can hold a player the ground trace says is unsupported.
+		std::chrono::steady_clock::time_point g_heldSince{};
+
+		void SlipOffEdge(RE::bhkCharacterController* a_c, const float* a_n)
+		{
+			RE::hkVector4 v;
+			a_c->GetLinearVelocityImpl(v);
+			const auto now = std::chrono::steady_clock::now();
+			if (v.quad.m128_f32[2] * kHavokToGame < -20.0f) {
+				g_heldSince = {};
+				return;
+			}
+			if (g_heldSince == std::chrono::steady_clock::time_point{}) {
+				g_heldSince = now;
+				return;
+			}
+			if (now - g_heldSince < std::chrono::milliseconds(300)) {
+				return;
+			}
+			const float hx = a_n[0], hy = a_n[1];
+			const float hLen = std::sqrt(hx * hx + hy * hy);
+			if (hLen < 1e-4f) {
+				return;
+			}
+			auto&       out = a_c->outVelocity.quad.m128_f32;
+			const float want = 60.0f / kHavokToGame;
+			const float along = (out[0] * hx + out[1] * hy) / hLen;
+			if (along < want) {
+				out[0] += (want - along) * hx / hLen;
+				out[1] += (want - along) * hy / hLen;
+			}
+			static auto s_lastLog = std::chrono::steady_clock::time_point{};
+			if (now - s_lastLog > std::chrono::seconds(1)) {
+				s_lastLog = now;
+				SKSE::log::info("slide: held by an edge for {} ms - nudging off down the face",
+					std::chrono::duration_cast<std::chrono::milliseconds>(now - g_heldSince).count());
+			}
+		}
+
 		void SlideClip(RE::bhkCharacterController* a_c, const float* a_faceNormal)
 		{
 			const auto& s = Settings::GetMovement();
@@ -639,7 +694,12 @@ namespace Ashan::SlideFix
 			}
 			if (sliding) {
 				SlideClip(a_c, probe.verdict == Ground::kSteep ? probe.steepNormal : nullptr);
+				if (probe.verdict == Ground::kSteep) {
+					SlipOffEdge(a_c, probe.steepNormal);
+				}
 				KeepFallStart(a_c);
+			} else {
+				g_heldSince = {};
 			}
 			if (applies) {
 				WatchForStall(a_c, sliding);
