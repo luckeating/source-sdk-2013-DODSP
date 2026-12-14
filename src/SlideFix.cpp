@@ -122,7 +122,8 @@ namespace Ashan::SlideFix
 			Ground verdict{ Ground::kUnknown };
 			int    walkable{ 0 };
 			int    steep{ 0 };
-			float  steepNormal[3]{ 0.0f, 0.0f, 1.0f };  // averaged steep face normal (for the slide clip)
+			float  steepNormal[3]{ 0.0f, 0.0f, 1.0f };     // averaged steep face normal (slide clip, ground wall clip)
+			float  walkableNormal[3]{ 0.0f, 0.0f, 1.0f };  // averaged walkable face normal (the ground plane we walk on)
 		};
 
 		std::atomic<int> g_lastGround{ 0 };
@@ -141,8 +142,14 @@ namespace Ashan::SlideFix
 			const auto      feet = player->GetPosition();
 			constexpr float kRadius = 16.0f, kAbove = 4.0f, kBelow = 130.0f, kSlack = 6.0f, kHullRadius = 18.0f;
 			constexpr float k = 1.0f / kHavokToGame;
-			float           sx = 0.0f, sy = 0.0f, sz = 0.0f;
+			float           sx = 0.0f, sy = 0.0f, sz = 0.0f, wx = 0.0f, wy = 0.0f, wz = 0.0f;
 			int             answered = 0;
+			// Source StayOnGround: while already on the ground, walkable ground up to one step height below still
+			// counts (the player is snapped down to it). 0.1.7 used 6 u everywhere, so at the toe of a steep ramp
+			// the floor under 8 of 9 rays dropped out after riding up 4 u, the verdict flipped to "steep" and back
+			// 15 times a second (0.1.7 lab, 11:39:20).
+			const bool  grounded = g_lastGround.load() == static_cast<int>(Ground::kWalkable);
+			const float walkSlack = grounded ? (std::max)(kSlack, a_c->unk30C * kHavokToGame) : kSlack;
 			for (int i = 0; i < 9; ++i) {
 				float ox = 0.0f, oy = 0.0f;
 				if (i > 0) {
@@ -168,11 +175,13 @@ namespace Ashan::SlideFix
 				}
 				const float depth = (kAbove + kBelow) * pick.rayOutput.hitFraction - kAbove;  // below the feet, game units
 				const float tanT = std::sqrt((std::max)(1.0f - n[2] * n[2], 0.0f)) / n[2];
-				if (depth > kSlack + 2.0f * kHullRadius * tanT) {
+				const bool  walkable = n[2] >= a_c->zNormal;
+				if (depth > (walkable ? walkSlack : kSlack) + 2.0f * kHullRadius * tanT) {
 					continue;  // too far below to be what the player stands on (a lower step, the ground past a ledge)
 				}
-				if (n[2] >= a_c->zNormal) {
+				if (walkable) {
 					++r.walkable;
+					wx += n[0], wy += n[1], wz += n[2];
 				} else {
 					++r.steep;
 					sx += n[0], sy += n[1], sz += n[2];
@@ -183,6 +192,12 @@ namespace Ashan::SlideFix
 					SKSE::log::info("ground probe: Havok answered no rays - using the contact-based verdict instead");
 				}
 				return r;
+			}
+			if (r.walkable > 0) {
+				const float len = std::sqrt(wx * wx + wy * wy + wz * wz);
+				if (len > 1e-4f) {
+					r.walkableNormal[0] = wx / len, r.walkableNormal[1] = wy / len, r.walkableNormal[2] = wz / len;
+				}
 			}
 			if (r.steep > 0) {
 				const float len = std::sqrt(sx * sx + sy * sy + sz * sz);
@@ -320,7 +335,7 @@ namespace Ashan::SlideFix
 		// Havok's movement util for "desired velocity, gain 1.0" (instant) and projected it onto the slope; only its
 		// DIRECTION is kept, as the wish. Speed comes from DM's table; the player keeps their real velocity and
 		// friction / acceleration move it toward the wish, like Source: quick starts, firm stops, no instant snap.
-		void GroundMove(RE::bhkCharacterController* a_c)
+		void GroundMoveImpl(RE::bhkCharacterController* a_c, const float* a_groundN, const float* a_steepN)
 		{
 			const auto& s = Settings::GetMovement();
 			auto*       player = RE::PlayerCharacter::GetSingleton();
@@ -379,16 +394,39 @@ namespace Ashan::SlideFix
 				}
 			}
 
-			// Back onto the ground plane (horizontal speed kept, as Source moves along the ground) - but only when
-			// something is really underneath. With no contact the game leaves supportNorm at (0,0,1); 0.1.4 projected
+			// Steep faces are walls to ground movement (Source: a non-ground plane only clips the move). Without this,
+			// pushing into a steep face from the floor rode up it on the flat bottom's rim. Only the part of the
+			// velocity going INTO the face is removed; walking along it or away from it is untouched.
+			if (a_steepN) {
+				const float hx = a_steepN[0], hy = a_steepN[1];
+				const float hLen = std::sqrt(hx * hx + hy * hy);
+				if (hLen > 1e-4f) {
+					const float into = (vx * hx + vy * hy) / hLen;
+					if (into < 0.0f) {
+						vx -= into * hx / hLen;
+						vy -= into * hy / hLen;
+					}
+				}
+			}
+
+			// Back onto the ground plane (horizontal speed kept, as Source moves along the ground) - the plane the
+			// rays found under the feet when we have it (Havok's supportNorm averages in steep contacts), and only
+			// when something is really underneath. With no contact the game leaves supportNorm at (0,0,1); 0.1.4 projected
 			// onto that anyway, zeroing the handler's gravity, so the player hovered (spawned 18 u up, never touched
 			// down, no contact = no jump). Invariant: vertical velocity is the game's unless we stand on a contact.
 			out[0] = vx + surf[0];
 			out[1] = vy + surf[1];
-			const auto& n = a_c->supportNorm.quad.m128_f32;
+			const float* n = a_groundN ? a_groundN : a_c->supportNorm.quad.m128_f32;
 			if (a_c->supportCount > 0 && HavokSupport(a_c) != 0 && n[2] > 0.3f) {
 				out[2] = surf[2] - (n[0] * vx + n[1] * vy) / n[2];
 			}
+		}
+
+		void GroundMove(RE::bhkCharacterController* a_c, const GroundProbe* a_probe)
+		{
+			const bool rays = a_probe && a_probe->verdict != Ground::kUnknown;
+			GroundMoveImpl(a_c, rays && a_probe->walkable > 0 ? a_probe->walkableNormal : nullptr,
+				rays && a_probe->steep > 0 ? a_probe->steepNormal : nullptr);
 		}
 
 		// Vanilla in-air gravity this step, havok units/s^2: world x controller scale, x fInAirFallingCharGravityMult
@@ -430,7 +468,7 @@ namespace Ashan::SlideFix
 			}
 			// Really on the ground this step (both steep cases above leave the player falling).
 			if (player) {
-				GroundMove(a_c);
+				GroundMove(a_c, &probe);
 				FallDamage::NoteOnGround(a_c);
 			}
 		}
@@ -613,6 +651,22 @@ namespace Ashan::SlideFix
 		using StateBits_t = bool (*)(void*, std::uint16_t);
 		StateBits_t g_origStateBits{ nullptr };
 
+		// The same handler also asks ID 37949 (at +0xE1) and bails if it says yes; SprintJumpSSE (aers) skips both
+		// checks. 37949 is only bypassed while the player is sprinting, so whatever else it guards stays vanilla.
+		using ActorCheck_t = bool (*)(RE::Actor*);
+		ActorCheck_t g_origSprintGate{ nullptr };
+
+		bool SprintGateCheck(RE::Actor* a_actor)
+		{
+			if (Settings::GetMovement().sprintJump && a_actor && a_actor == RE::PlayerCharacter::GetSingleton()) {
+				const auto* st = a_actor->AsActorState();
+				if (st && st->IsSprinting()) {
+					return false;
+				}
+			}
+			return g_origSprintGate(a_actor);
+		}
+
 		bool SprintJumpCheck(void* a_state, std::uint16_t a_mask)
 		{
 			if (a_mask == 0x100 && Settings::GetMovement().sprintJump) {
@@ -696,11 +750,17 @@ namespace Ashan::SlideFix
 			const REL::Relocation<std::uintptr_t> site{ REL::ID(42423), 0xFD };
 			const REL::Relocation<std::uintptr_t> stateBits{ REL::ID(38986) };
 			const auto* b = reinterpret_cast<const std::uint8_t*>(site.address());
-			if (b[0] == 0xE8 && site.address() + 5 + *reinterpret_cast<const std::int32_t*>(site.address() + 1) == stateBits.address()) {
+			const REL::Relocation<std::uintptr_t> gateSite{ REL::ID(42423), 0xE1 };
+			const REL::Relocation<std::uintptr_t> gateFn{ REL::ID(37949) };
+			const auto* g = reinterpret_cast<const std::uint8_t*>(gateSite.address());
+			const bool  okBits = b[0] == 0xE8 && site.address() + 5 + *reinterpret_cast<const std::int32_t*>(site.address() + 1) == stateBits.address();
+			const bool  okGate = g[0] == 0xE8 && gateSite.address() + 5 + *reinterpret_cast<const std::int32_t*>(gateSite.address() + 1) == gateFn.address();
+			if (okBits && okGate) {
 				g_origStateBits = reinterpret_cast<StateBits_t>(SKSE::GetTrampoline().write_call<5>(site.address(), SprintJumpCheck));
-				SKSE::log::info("sprint jump: enabled (jump handler's sprinting check bypassed)");
+				g_origSprintGate = reinterpret_cast<ActorCheck_t>(SKSE::GetTrampoline().write_call<5>(gateSite.address(), SprintGateCheck));
+				SKSE::log::info("sprint jump: enabled (both of the jump handler's sprint checks bypassed while sprinting)");
 			} else {
-				SKSE::log::info("sprint jump: call site not as expected - left vanilla");
+				SKSE::log::info("sprint jump: call sites not as expected ({} / {}) - left vanilla", okBits, okGate);
 			}
 		}
 		const auto& s = Settings::GetMovement();
