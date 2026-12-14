@@ -321,12 +321,13 @@ namespace Ashan::MovementProbe
 			std::string eye = "";
 			if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot && cam->IsInFirstPerson()) {
 				const auto* st = player->AsActorState();
-				eye = std::format(" eye {:.0f}{}", cam->cameraRoot->world.translate.z - pos.z, st && st->IsSneaking() ? " SNEAK" : "");
+				eye = std::format(" eye {:.0f}{}{}{}", cam->cameraRoot->world.translate.z - pos.z, st && st->IsSneaking() ? " SNEAK" : "",
+					st && st->IsWeaponDrawn() ? " DRAWN" : "", Hull::IsCrouched() ? " HULL-CROUCH" : "");
 				// Crouch camera (0.1.14): eye above = what the camera uses; anim = the animation's own eye; offset = how far
 				// we lowered the 1st-person skeleton; root = skeleton root vs the feet (should read -offset).
 				const float off = CrouchCam::GetOffset();
 				if (off > 0.05f || Hull::IsCrouched()) {
-					eye += std::format(" (anim {:.0f}, cam offset {:.1f}, sneak eye {:.0f}", CrouchCam::GetAnimEye(), off, CrouchCam::GetSneakEye());
+					eye += std::format(" (anim {:.0f}, base {:.0f}, cam offset {:.1f}", CrouchCam::GetAnimEye(), CrouchCam::GetSneakEye(), off);
 					if (auto* fp = player->GetInfoRuntimeData().firstPerson3D.get()) {
 						eye += std::format(", 1P root {:+.1f}", fp->world.translate.z - pos.z);
 					}

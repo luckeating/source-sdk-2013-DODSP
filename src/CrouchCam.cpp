@@ -16,7 +16,7 @@ namespace Ashan::CrouchCam
 		std::atomic<float> g_sneakEyePub{ 86.0f };
 
 		float g_blend = 0.0f;      // 0 = standing view, 1 = fully crouched view (eased with smoothstep)
-		float g_sneakEye = 86.0f;  // the sneak animation's eye height, tracked while crouched (0.1.13 lab: 86)
+		float g_baseEye = -1.0f;   // the animation's eye height, low-passed on the ground (< 0 = not seeded yet)
 		float g_applied = 0.0f;    // offset we wrote into the skeleton root last time
 		bool  g_warnedMismatch = false;
 		bool  g_loggedFirst = false;
@@ -46,17 +46,28 @@ namespace Ashan::CrouchCam
 
 			const bool crouched = Hull::IsCrouched();
 
-			// Track the sneak pose's eye height, ignoring jumps and transitions (anything far from the current estimate).
-			if (crouched && animEye > 20.0f && animEye < 200.0f && std::abs(animEye - g_sneakEye) < 20.0f) {
-				g_sneakEye += (animEye - g_sneakEye) * (std::min)(1.0f, dt * 2.0f);
+			// 0.1.15: follow the animation's own eye height (sneak 86, standing 121, weapon draws in between) with a short
+			// low-pass, on the ground only. The crouched view is then pinned at fCrouchEyeHeight whatever pose plays
+			// (0.1.14 used a fixed sneak-pose offset, so standing poses under a ceiling or during a draw lifted the view).
+			// Fast motion (bob, a jump's own animation) passes through; a real jump arc is the body moving, not the anim.
+			bool onGround = true;
+			if (auto* ctrl = player->GetCharController()) {
+				onGround = ctrl->context.currentState == RE::hkpCharacterStateType::kOnGround;
 			}
-			g_sneakEyePub.store(g_sneakEye);
+			if (animEye > 20.0f && animEye < 200.0f) {
+				if (g_baseEye < 0.0f) {
+					g_baseEye = animEye;
+				} else if (onGround) {
+					g_baseEye += (animEye - g_baseEye) * (1.0f - std::exp(-dt / 0.1f));
+				}
+			}
+			g_sneakEyePub.store(g_baseEye);
 
 			// Ease in and out over fCrouchCamTime seconds (Source's duck view takes 0.4 s).
 			const float step = m.crouchCamTime > 0.001f ? dt / m.crouchCamTime : 1.0f;
 			g_blend = crouched ? (std::min)(1.0f, g_blend + step) : (std::max)(0.0f, g_blend - step);
 			const float s = g_blend * g_blend * (3.0f - 2.0f * g_blend);
-			const float full = (std::max)(0.0f, g_sneakEye - m.crouchEyeHeight);
+			const float full = (std::max)(0.0f, g_baseEye - m.crouchEyeHeight);
 			const float offset = s * full;
 
 			if (offset <= 0.0f && g_applied <= 0.0f) {

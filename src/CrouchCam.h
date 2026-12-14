@@ -16,7 +16,8 @@ namespace Ashan::CrouchCam
 	void Install();
 
 	// For the probe: current skeleton offset (game units, >= 0), the animation's own eye height above the feet
-	// (camera bone above the skeleton root, independent of our offset), and the sneak eye height being tracked.
+	// (camera bone above the skeleton root, independent of our offset), and that eye height low-passed (what the
+	// offset is measured from: crouched view = base - offset = fCrouchEyeHeight).
 	float GetOffset();
 	float GetAnimEye();
 	float GetSneakEye();
