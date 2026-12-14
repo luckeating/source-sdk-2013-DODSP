@@ -28,6 +28,7 @@ namespace Ashan::SlideFix
 		constexpr std::uint32_t kSupport = 1u << 8;
 		constexpr std::uint32_t kCanJump = 1u << 10;
 		constexpr std::uint32_t kTryStep = 1u << 2;
+		constexpr std::uint32_t kAllowJumpNoContact = 1u << 4;
 		constexpr std::uint32_t kStateInAir = 2;
 		constexpr std::uint32_t kSliding = 1;
 		constexpr float         kHavokToGame = 69.99124f;
@@ -68,34 +69,37 @@ namespace Ashan::SlideFix
 			return IsPlayerController(a_c);
 		}
 
-		// One owner for "too steep to stand on": the surface angle, Source's rule (ground normal z >= limit).
-		// Havok's own verdict runs a friction-weighted test that can call a too-steep face "supported" while
-		// standing still (0.0.6 lab run, 46 deg ramp), so it is only trusted for "nothing under you".
+		// Owner of "is there walkable ground under you": Bethesda's own constraint callback (ID 79130),
+		// which since 0.1.0 sorts every contact by OUR limit (controller zNormal) and counts the walkable
+		// ones each step (supportCount). Replaces 0.0.7-0.1.0's separate angle maths, which disagreed with
+		// it on stair edges (cone wall 65 deg -> 33 ms slide flickers, 0.1.0 lab run).
+		//   sliding (contact)  = touching something (Havok support != none), no walkable contact,
+		//                        and not a contact Bethesda flattened into a step.
+		//   sliding (hover)    = on-ground, nothing touching, but Bethesda's ground ray hit a face steeper than
+		//                        the limit (kAllowJumpNoContact) - checked after the game's handler ran its ray.
 		bool IsSliding(RE::bhkCharacterController* a_c)
 		{
-			// Bethesda's step-up marks a riser contact it has flattened into a step; that is a stair,
-			// not a slope, even though the raw contact (the cone's 65 deg wall) reads steep.
 			if (Flags(a_c) & kTryStep) {
 				return false;
 			}
-			const auto support = HavokSupport(a_c);
-			if (support == 0) {
-				return false;  // unsupported: ordinary free fall, the game handles it
+			if (HavokSupport(a_c) == 0) {
+				return false;
 			}
-			if (support == kSliding) {
-				return true;
-			}
-			const float nz = a_c->surfaceInfo.surfaceNormal.quad.m128_f32[2];
-			const float limitCos = std::cos(Settings::GetMovement().maxSlopeDeg * std::numbers::pi_v<float> / 180.0f);
-			return nz > 0.0f && nz < limitCos - 1e-4f;
+			return a_c->supportCount <= 0;
 		}
 
-		void NoteSliding(bool a_now, RE::bhkCharacterController* a_c)
+		bool IsHoveringOverSteep(RE::bhkCharacterController* a_c)
+		{
+			return HavokSupport(a_c) == 0 && (Flags(a_c) & kAllowJumpNoContact) && CurrentState(a_c) == 0 &&
+			       !(Flags(a_c) & kTryStep);
+		}
+
+		void NoteSliding(bool a_now, RE::bhkCharacterController* a_c, const char* a_why = "")
 		{
 			if (g_sliding.exchange(a_now) != a_now) {
 				if (a_now) {
-					SKSE::log::info("slide: started on a {:.1f} deg surface (havok said {}) -> in-air (gravity on)", SurfaceDeg(a_c),
-						HavokSupport(a_c) == kSliding ? "sliding" : "supported");
+					SKSE::log::info("slide: started ({}) on a {:.1f} deg surface, walkable contacts {} -> in-air (gravity on)", a_why,
+						SurfaceDeg(a_c), a_c->supportCount);
 				} else {
 					SKSE::log::info("slide: ended (havok support {}, state {})", HavokSupport(a_c), CurrentState(a_c));
 				}
@@ -143,22 +147,26 @@ namespace Ashan::SlideFix
 			vtbl[kHandlerSlot](stateObj, a_c);
 		}
 
+		void SwitchToInAir(RE::bhkCharacterController* a_c, const char* a_why)
+		{
+			static REL::Relocation<void (*)(RE::bhkCharacterController*)> commitState{ REL::ID(78280) };
+			Flags(a_c) &= ~(kSupport | kCanJump);
+			SetSlideFriction(a_c, true);
+			RE::hkVector4 pos;
+			a_c->GetPosition(pos, true);
+			a_c->fallStartHeight = pos.quad.m128_f32[2] * kHavokToGame;
+			WantState(a_c) = kStateInAir;
+			commitState(a_c);
+			NoteSliding(true, a_c, a_why);
+		}
+
 		void OnGroundHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
 			if (a_c && IsPlayerController(a_c)) {
 				EnforceLimits(a_c);
 			}
 			if (a_c && Applies(a_c) && IsSliding(a_c)) {
-				static REL::Relocation<void (*)(RE::bhkCharacterController*)> commitState{ REL::ID(78280) };
-
-				Flags(a_c) &= ~(kSupport | kCanJump);
-				SetSlideFriction(a_c, true);
-				RE::hkVector4 pos;
-				a_c->GetPosition(pos, true);
-				a_c->fallStartHeight = pos.quad.m128_f32[2] * kHavokToGame;
-				WantState(a_c) = kStateInAir;
-				commitState(a_c);
-				NoteSliding(true, a_c);
+				SwitchToInAir(a_c, "contact");
 				RunCurrentStateHandler(a_c);  // in-air handler (through our hook), same frame, as the game does
 				return;
 			}
@@ -169,6 +177,12 @@ namespace Ashan::SlideFix
 				}
 			}
 			g_origOnGround(a_state, a_c);
+
+			// Hover case: the game's ray (fired inside the handler above) found only steep ground under a
+			// player Havok says is touching nothing. Hand over to in-air; the in-air handler runs next step.
+			if (a_c && Applies(a_c) && IsHoveringOverSteep(a_c)) {
+				SwitchToInAir(a_c, "hover");
+			}
 		}
 
 		// Source rules for an airborne player on a face steeper than the limit (gamemovement.cpp):
