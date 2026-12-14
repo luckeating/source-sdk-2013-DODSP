@@ -154,9 +154,9 @@ namespace Ashan::MovementProbe
 			for (std::size_t i = 0; i < verts.size(); ++i) {
 				const auto& v = verts[i];
 				const float r = std::hypot(X(v) - cx, Y(v) - cy);
-				minZ = std::min(minZ, Z(v));
-				maxZ = std::max(maxZ, Z(v));
-				maxR = std::max(maxR, r);
+				minZ = (std::min)(minZ, Z(v));
+				maxZ = (std::max)(maxZ, Z(v));
+				maxR = (std::max)(maxR, r);
 				SKSE::log::info("  v{:02}  ({:+.4f}, {:+.4f}, {:+.4f})  game ({:+7.2f}, {:+7.2f}, {:+7.2f})  r {:6.2f}",
 					i, X(v), Y(v), Z(v), X(v) * kHavokToGame, Y(v) * kHavokToGame, Z(v) * kHavokToGame, r * kHavokToGame);
 			}
@@ -166,14 +166,14 @@ namespace Ashan::MovementProbe
 			for (auto& v : verts) {
 				const float r = std::hypot(X(v) - cx, Y(v) - cy);
 				if (r >= 0.5f * maxR) {
-					bottomRingZ = std::min(bottomRingZ, Z(v));
-					topRingZ = std::max(topRingZ, Z(v));
+					bottomRingZ = (std::min)(bottomRingZ, Z(v));
+					topRingZ = (std::max)(topRingZ, Z(v));
 				}
 				if (Z(v) == minZ) {
-					bottomTipR = std::min(bottomTipR, r);
+					bottomTipR = (std::min)(bottomTipR, r);
 				}
 				if (Z(v) == maxZ) {
-					topCapR = std::min(topCapR, r);
+					topCapR = (std::min)(topCapR, r);
 				}
 			}
 
