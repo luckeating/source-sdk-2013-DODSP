@@ -48,8 +48,10 @@ namespace Ashan::Settings
 		// Small = flat bottom (stand on ledges like Source/DM). Below 0 = leave the hull vanilla.
 		float hullBottomCone{ 2.0f };
 
-		// Crouch hull height, game units (DM duck hull 36 HU = 64). 0.1.11 only test-builds it (no swap yet).
+		// Crouch hull height, game units (DM duck hull 36 HU = 64).
 		float crouchHeight{ 64.0f };
+		// Crouch hull on/off (0.1.12). Off = the hull never changes (kill switch if the in-place swap misbehaves).
+		bool crouchHull{ true };
 
 		// Source gravity for the player, game units/s^2, the same rising and falling (sv_gravity 600 HU = 1067).
 		// Vanilla: 687 rising, 927 falling (fInAirFallingCharGravityMult 1.35). Jump height is kept by scaling

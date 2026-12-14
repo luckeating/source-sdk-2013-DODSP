@@ -1,6 +1,7 @@
 #include "SlideFix.h"
 
 #include "FallDamage.h"
+#include "Hull.h"
 #include "MovementProbe.h"
 #include "Settings.h"
 
@@ -338,8 +339,8 @@ namespace Ashan::SlideFix
 			a_mode = 3;
 			if (st && st->IsSprinting()) {
 				speed = s.speedSprint, a_mode = 0;
-			} else if (st && st->IsSneaking()) {
-				speed = s.speedSneak, a_mode = 1;
+			} else if ((st && st->IsSneaking()) || Hull::IsCrouched()) {
+				speed = s.speedSneak, a_mode = 1;  // also while kept crouched under a low ceiling
 			} else if (st && st->IsRunning()) {
 				speed = s.speedRun, a_mode = 2;
 			}
@@ -474,6 +475,7 @@ namespace Ashan::SlideFix
 			const bool player = PlayerOnFoot(a_c);
 			if (player) {
 				EnforceLimits(a_c);
+				Hull::UpdateCrouch(a_c);
 			}
 			GroundProbe probe;
 			if (a_c && Applies(a_c) && IsSliding(a_c, &probe)) {
@@ -680,6 +682,7 @@ namespace Ashan::SlideFix
 			const bool player = PlayerOnFoot(a_c);
 			if (player) {
 				EnforceLimits(a_c);
+				Hull::UpdateCrouch(a_c);
 				FallDamage::NoteInAir(a_c);  // velocity before this step: the speed we are falling at
 			}
 			const bool  applies = a_c && Applies(a_c);
@@ -706,6 +709,15 @@ namespace Ashan::SlideFix
 			}
 			if (player && stillInAir && (sliding || Settings::GetMovement().airControl)) {
 				AirAccelerate(a_c);
+			}
+			// Momentum through the landing: the landing happens inside the in-air step (the handler sees Support and
+			// hands over), and Bethesda's grip (extraDownStaticFriction 5.77 when the "moving" flag is clear) acts on that
+			// very contact - 0.1.11 only cleared it on the ground, one step late (0.1.11 lab: 0 u/s on every landing).
+			if (player) {
+				const auto& o = a_c->outVelocity.quad.m128_f32;
+				if (std::sqrt(o[0] * o[0] + o[1] * o[1]) * kHavokToGame > 5.0f) {
+					Flags(a_c) |= kNoFriction;
+				}
 			}
 			if (sliding) {
 				SlideClip(a_c, probe.verdict == Ground::kSteep ? probe.steepNormal : nullptr);

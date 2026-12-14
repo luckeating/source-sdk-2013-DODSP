@@ -10,4 +10,13 @@ namespace Ashan::Hull
 {
 	// Patches the player's hull build (call sites in IDs 38281 and 78360). Call once at plugin load.
 	void Install();
+
+	// Stage 1f: crouch hull (0.1.12). Called by the player's state-handler hooks every physics step: while the
+	// player sneaks, their hull and capsule are cut down to fCrouchHeight; standing up again needs headroom
+	// (Source CanUnduck). Uses a second hull built alongside the standing one when the controller is created,
+	// copied into the live hull in place (only when both have the same vertex and plane counts).
+	void UpdateCrouch(RE::bhkCharacterController* a_controller);
+
+	// True while the crouch hull is in use (the movement code uses crouch speed then).
+	bool IsCrouched();
 }

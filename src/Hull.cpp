@@ -2,7 +2,13 @@
 
 #include "Settings.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <numbers>
+#include <cstring>
+#include <typeinfo>
+#include <vector>
 
 // Reverse-engineered from SkyrimSE 1.7.104 (MOVEMENT_FINDINGS.md, "Research pass 6").
 //   ID 38281  actor -> controller construction info: cinfo+0x5C = (actor != player), then calls 78253 at +0x1EF.
@@ -51,7 +57,26 @@ namespace Ashan::Hull
 		// Crouch-hull groundwork (0.1.11, no swap yet): build a second hull from the same 18 points with the top
 		// lowered to fCrouchHeight above the bottom tip, through the game's own hull builder, and report whether its
 		// data could be copied into the standing hull in place (same vertex and plane counts = same array sizes).
-		void* g_crouchShape{ nullptr };
+		void*                       g_crouchWrapper{ nullptr };
+		RE::hkpConvexVerticesShape* g_crouchShape{ nullptr };
+
+		// The hull builder (80115) returns Bethesda's wrapper (a bhk object holding the Havok shape at +0x10), not the
+		// Havok shape itself - 0.1.11's test cast the wrapper and found nothing.
+		RE::hkpConvexVerticesShape* Unwrap(void* a_obj)
+		{
+			if (!a_obj) {
+				return nullptr;
+			}
+			const char* name = typeid(*static_cast<RE::NiRefObject*>(a_obj)).name();
+			RE::hkpShape* shape = nullptr;
+			if (std::strstr(name, "bhk")) {
+				auto* ref = static_cast<RE::bhkRefObject*>(static_cast<RE::NiObject*>(static_cast<RE::NiRefObject*>(a_obj)));
+				shape = static_cast<RE::hkpShape*>(ref->referencedObject.get());
+			} else {
+				shape = static_cast<RE::hkpShape*>(a_obj);
+			}
+			return shape ? skyrim_cast<RE::hkpConvexVerticesShape*>(shape) : nullptr;
+		}
 
 		void TestCrouchHull(const RE::hkVector4* a_standingPts, void* a_standingShape)
 		{
@@ -78,14 +103,16 @@ namespace Ashan::Hull
 			pts[17].quad.m128_f32[2] = newTopTip;
 			hkArrayVec4 arr{ pts, 18, static_cast<std::int32_t>(18u | 0x80000000u) };  // DONT_DEALLOCATE: our buffer
 			void*       crouch = g_origMakeHull(&arr);
-			auto*       a = skyrim_cast<RE::hkpConvexVerticesShape*>(static_cast<RE::hkpShape*>(a_standingShape));
-			auto*       b = crouch ? skyrim_cast<RE::hkpConvexVerticesShape*>(static_cast<RE::hkpShape*>(crouch)) : nullptr;
+			auto*       a = Unwrap(a_standingShape);
+			auto*       b = Unwrap(crouch);
 			if (!a || !b) {
-				SKSE::log::info("crouch hull: builder did not return two convex-vertices hulls ({} / {}) - swap NOT possible", a != nullptr,
-					b != nullptr);
+				SKSE::log::info("crouch hull: builder returned {} / {} - not convex-vertices hulls, crouch hull disabled",
+					crouch ? typeid(*static_cast<RE::NiRefObject*>(a_standingShape)).name() : "?",
+					crouch ? typeid(*static_cast<RE::NiRefObject*>(crouch)).name() : "nothing");
 				return;
 			}
-			g_crouchShape = crouch;  // kept for 0.1.12 (one reference, never added to the world)
+			g_crouchWrapper = crouch;  // keeps the crouch hull alive (one reference, never added to the world)
+			g_crouchShape = b;
 			const bool same = a->numVertices == b->numVertices && a->planeEquations.size() == b->planeEquations.size() &&
 			                  a->rotatedVertices.size() == b->rotatedVertices.size();
 			SKSE::log::info(
@@ -139,6 +166,195 @@ namespace Ashan::Hull
 			return true;
 		}
 	}
+
+	namespace
+	{
+		// ---- live crouch swap (0.1.12) ------------------------------------------------------------------------------
+		struct Crouch
+		{
+			RE::hkpConvexVerticesShape*              live{ nullptr };  // the player's live hull (list child 0)
+			RE::hkpCapsuleShape*                     cap{ nullptr };   // the player's capsule (list child 1)
+			std::vector<RE::hkFourTransposedPoints> standVerts;
+			std::vector<RE::hkVector4>               standPlanes;
+			RE::hkVector4                            standHalf, standCenter, standCapA;
+			bool                                     crouched{ false };
+			bool                                     refused{ false };
+		};
+		Crouch            g_crouch;
+		std::atomic<bool> g_isCrouched{ false };
+
+		void FindLiveShapes(RE::bhkCharacterController* a_c, RE::hkpConvexVerticesShape*& a_hull, RE::hkpCapsuleShape*& a_cap)
+		{
+			a_hull = nullptr;
+			a_cap = nullptr;
+			auto* pc = skyrim_cast<RE::bhkCharProxyController*>(a_c);
+			auto* proxy = pc ? static_cast<RE::hkpCharacterProxy*>(pc->proxy.referencedObject.get()) : nullptr;
+			if (!proxy || !proxy->shapePhantom) {
+				return;
+			}
+			const RE::hkpShape* shape = proxy->shapePhantom->collidable.shape;
+			auto*               list = skyrim_cast<RE::hkpListShape*>(const_cast<RE::hkpShape*>(shape));
+			if (!list) {
+				a_hull = skyrim_cast<RE::hkpConvexVerticesShape*>(const_cast<RE::hkpShape*>(shape));
+				return;
+			}
+			for (std::uint32_t i = 0; i < list->childInfo.size(); ++i) {
+				auto* child = const_cast<RE::hkpShape*>(list->childInfo[i].shape);
+				if (!child) {
+					continue;
+				}
+				if (!a_hull) {
+					if (auto* h = skyrim_cast<RE::hkpConvexVerticesShape*>(child)) {
+						a_hull = h;
+						continue;
+					}
+				}
+				if (!a_cap) {
+					a_cap = skyrim_cast<RE::hkpCapsuleShape*>(child);
+				}
+			}
+		}
+
+		// Copy one hull's geometry into another of the same size, in place (vertex blocks, face planes, bounds).
+		void CopyGeometry(RE::hkpConvexVerticesShape* a_dst, const RE::hkFourTransposedPoints* a_verts, const RE::hkVector4* a_planes,
+			const RE::hkVector4& a_half, const RE::hkVector4& a_center)
+		{
+			std::memcpy(a_dst->rotatedVertices.data(), a_verts, sizeof(RE::hkFourTransposedPoints) * a_dst->rotatedVertices.size());
+			std::memcpy(a_dst->planeEquations.data(), a_planes, sizeof(RE::hkVector4) * a_dst->planeEquations.size());
+			a_dst->aabbHalfExtents = a_half;
+			a_dst->aabbCenter = a_center;
+		}
+
+		// Source CanUnduck: room to stand? Rays straight up from just under the crouched top to the standing top
+		// (+ Havok's keep distance), at the centre and 8 points around the hull rim, with the player's own filter.
+		bool HasHeadroom(RE::bhkCharacterController* a_c)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* world = a_c->GetHavokWorld();
+			if (!player || !world) {
+				return true;
+			}
+			RE::CFilter filter;
+			a_c->GetCollisionFilterInfo(filter);
+			const auto      feet = player->GetPosition();
+			const float     r = a_c->radius > 0.0f ? a_c->radius * kHavokToGame : 18.0f;
+			const float     from = Settings::GetMovement().crouchHeight - 4.0f;
+			const float     to = 128.0f + 4.0f;
+			constexpr float k = 1.0f / kHavokToGame;
+			for (int i = 0; i <= 8; ++i) {
+				float ox = 0.0f, oy = 0.0f;
+				if (i > 0) {
+					const float ang = (i - 1) * (std::numbers::pi_v<float> / 4.0f);
+					ox = r * std::cos(ang);
+					oy = r * std::sin(ang);
+				}
+				RE::bhkPickData pick{};
+				pick.rayInput.from = RE::hkVector4((feet.x + ox) * k, (feet.y + oy) * k, (feet.z + from) * k, 0.0f);
+				pick.rayInput.to = RE::hkVector4((feet.x + ox) * k, (feet.y + oy) * k, (feet.z + to) * k, 0.0f);
+				pick.rayInput.filterInfo = filter;
+				world->PickObject(pick);
+				if (!pick.pickFailed && pick.rayOutput.HasHit()) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		bool GoCrouched([[maybe_unused]] RE::bhkCharacterController* a_c)
+		{
+			auto& cr = g_crouch;
+			auto* b = g_crouchShape;
+			if (!b || !cr.live) {
+				return false;
+			}
+			const bool sameSize = cr.live->rotatedVertices.size() == b->rotatedVertices.size() &&
+			                      cr.live->planeEquations.size() == b->planeEquations.size() && cr.live->numVertices == b->numVertices;
+			if (!sameSize || cr.live->connectivity || b->connectivity) {
+				if (!cr.refused) {
+					cr.refused = true;
+					SKSE::log::info("crouch hull: refused - standing {} verts / {} planes / conn {}, crouch {} / {} / {} (needs equal sizes, no connectivity)",
+						cr.live->numVertices, cr.live->planeEquations.size(), static_cast<const void*>(cr.live->connectivity), b->numVertices,
+						b->planeEquations.size(), static_cast<const void*>(b->connectivity));
+				}
+				return false;
+			}
+			// Keep the standing geometry (taken from the live hull itself, so it is exactly what was there).
+			cr.standVerts.assign(cr.live->rotatedVertices.data(), cr.live->rotatedVertices.data() + cr.live->rotatedVertices.size());
+			cr.standPlanes.assign(cr.live->planeEquations.data(), cr.live->planeEquations.data() + cr.live->planeEquations.size());
+			cr.standHalf = cr.live->aabbHalfExtents;
+			cr.standCenter = cr.live->aabbCenter;
+			CopyGeometry(cr.live, b->rotatedVertices.data(), b->planeEquations.data(), b->aabbHalfExtents, b->aabbCenter);
+			if (cr.cap) {
+				cr.standCapA = cr.cap->vertexA;
+				// Capsule top sphere centre = crouched top - capsule radius, never below its bottom sphere centre.
+				const float topZ = (b->aabbCenter.quad.m128_f32[2] + b->aabbHalfExtents.quad.m128_f32[2]);
+				auto&       az = cr.cap->vertexA.quad.m128_f32[2];
+				az = (std::max)(topZ - cr.cap->radius, cr.cap->vertexB.quad.m128_f32[2]);
+			}
+			cr.crouched = true;
+			g_isCrouched = true;
+			SKSE::log::info("crouch hull: ON ({:.0f} u tall)", (b->aabbHalfExtents.quad.m128_f32[2] * 2.0f) * kHavokToGame);
+			return true;
+		}
+
+		void GoStanding()
+		{
+			auto& cr = g_crouch;
+			if (!cr.crouched || !cr.live) {
+				return;
+			}
+			if (cr.standVerts.size() == static_cast<std::size_t>(cr.live->rotatedVertices.size()) &&
+				cr.standPlanes.size() == static_cast<std::size_t>(cr.live->planeEquations.size())) {
+				CopyGeometry(cr.live, cr.standVerts.data(), cr.standPlanes.data(), cr.standHalf, cr.standCenter);
+			}
+			if (cr.cap) {
+				cr.cap->vertexA = cr.standCapA;
+			}
+			cr.crouched = false;
+			g_isCrouched = false;
+			SKSE::log::info("crouch hull: OFF (standing)");
+		}
+	}
+
+	void UpdateCrouch(RE::bhkCharacterController* a_c)
+	{
+		const auto& s = Settings::GetMovement();
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		if (!s.crouchHull || !a_c || !player || player->GetCharController() != a_c) {
+			return;
+		}
+		// A rebuilt controller (cell change, load) has fresh standing shapes: start over, standing.
+		RE::hkpConvexVerticesShape* hull = nullptr;
+		RE::hkpCapsuleShape*        cap = nullptr;
+		FindLiveShapes(a_c, hull, cap);
+		if (hull != g_crouch.live) {
+			g_crouch = Crouch{};
+			g_crouch.live = hull;
+			g_crouch.cap = cap;
+			g_isCrouched = false;
+		}
+		if (!g_crouch.live) {
+			return;
+		}
+		const auto* st = player->AsActorState();
+		const bool  wantCrouch = st && st->IsSneaking() && !player->IsOnMount();
+		if (wantCrouch && !g_crouch.crouched) {
+			GoCrouched(a_c);
+		} else if (!wantCrouch && g_crouch.crouched) {
+			if (HasHeadroom(a_c)) {
+				GoStanding();
+			} else {
+				static auto s_last = std::chrono::steady_clock::time_point{};
+				const auto  now = std::chrono::steady_clock::now();
+				if (now - s_last > std::chrono::seconds(2)) {
+					s_last = now;
+					SKSE::log::info("crouch hull: no room to stand - staying crouched");
+				}
+			}
+		}
+	}
+
+	bool IsCrouched() { return g_isCrouched.load(); }
 
 	void Install()
 	{
