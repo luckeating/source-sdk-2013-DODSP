@@ -62,6 +62,7 @@ namespace Ashan::Settings
 				{ "bSourceGravity", flag(m.sourceGravity) },
 				{ "fGravity", num(m.gravity) },
 				{ "bSourceGroundMove", flag(m.sourceGroundMove) },
+				{ "bDirectInput", flag(m.directInput) },
 				{ "fGroundFriction", num(m.groundFriction) },
 				{ "fGroundAccel", num(m.groundAccel) },
 				{ "fStopSpeed", num(m.stopSpeed) },
@@ -139,6 +140,7 @@ namespace Ashan::Settings
 			m.crouchEyeHeight, m.crouchCamTime);
 		SKSE::log::info("settings: [Movement] fHullBottomCone = {:.1f}{}, bSourceGravity = {}, fGravity = {:.0f}",
 			m.hullBottomCone, m.hullBottomCone < 0.0f ? " (vanilla hull)" : "", m.sourceGravity ? 1 : 0, m.gravity);
+		SKSE::log::info("settings: [Movement] bDirectInput = {}", m.directInput ? 1 : 0);
 		SKSE::log::info("settings: [Movement] bSourceGroundMove = {}, friction {:.1f}, accel {:.1f}, stop speed {:.0f}; speeds run {:.0f} walk {:.0f} sprint {:.0f} sneak {:.0f} back x{:.2f}",
 			m.sourceGroundMove ? 1 : 0, m.groundFriction, m.groundAccel, m.stopSpeed, m.speedRun, m.speedWalk, m.speedSprint, m.speedSneak,
 			m.backSpeedMult);

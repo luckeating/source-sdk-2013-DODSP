@@ -23,6 +23,7 @@ namespace
 			}
 			// Start here, not on load-game/new-game: coc from the main menu sends neither (0.0.2 never sampled).
 			Ashan::MovementProbe::Start();
+			Ashan::SlideFix::InstallInputWatch();
 		}
 	}
 }

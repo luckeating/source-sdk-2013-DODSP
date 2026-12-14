@@ -69,6 +69,9 @@ namespace Ashan::Settings
 		// Source ground movement for the player (gamemovement.cpp Friction + Accelerate, DM values):
 		// sv_friction 4, sv_accelerate 10, sv_stopspeed 50 HU = 89 u/s.
 		bool  sourceGroundMove{ true };
+		// Direct input (0.1.17): ground and air wish taken straight from the movement keys/stick and the player's
+		// heading (Source), not from Skyrim's locomotion graph, which smooths starts, stops and turns. 0 = graph wish.
+		bool  directInput{ true };
 		float groundFriction{ 4.0f };
 		float groundAccel{ 10.0f };
 		float stopSpeed{ 89.0f };

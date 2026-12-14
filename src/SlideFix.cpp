@@ -327,6 +327,79 @@ namespace Ashan::SlideFix
 			return (dt > 0.0f && dt < 0.1f) ? dt : 1.0f / 60.0f;
 		}
 
+		// Direct input (0.1.17): the wish straight from the movement keys / stick, turned by the player's heading, the
+		// way Source builds wishdir from forwardmove/sidemove. The game's own desired velocity comes out of Skyrim's
+		// locomotion graph, which ramps starts, stops and turns - with it as the wish, releasing W kept accelerating for a
+		// moment and A->D swung round through the blend. Returns false (use the game's wish) when direct input is off or
+		// the game isn't taking player movement right now (scripted control locks, menus). a_mag = stick deflection 0..1.
+		bool DirectWish(RE::PlayerCharacter* a_player, float& a_x, float& a_y, float& a_mag)
+		{
+			if (!Settings::GetMovement().directInput || !a_player) {
+				return false;
+			}
+			auto* pc = RE::PlayerControls::GetSingleton();
+			auto* cm = RE::ControlMap::GetSingleton();
+			if (!pc || !cm || !cm->IsMovementControlsEnabled()) {
+				return false;
+			}
+			float       ix = pc->data.moveInputVec.x;  // + = strafe right
+			float       iy = pc->data.moveInputVec.y;  // + = forward
+			const float mag = std::sqrt(ix * ix + iy * iy);
+			if (mag < 0.05f) {
+				a_x = a_y = a_mag = 0.0f;
+				return true;
+			}
+			ix /= mag;
+			iy /= mag;
+			// Skyrim yaw: 0 = +Y, clockwise. forward = (sin, cos), right = (cos, -sin).
+			const float yaw = a_player->GetAngleZ();
+			const float sn = std::sin(yaw), cs = std::cos(yaw);
+			const float wx = sn * iy + cs * ix;
+			const float wy = cs * iy - sn * ix;
+			const float wl = std::sqrt(wx * wx + wy * wy);
+			a_x = wl > 1e-4f ? wx / wl : 0.0f;
+			a_y = wl > 1e-4f ? wy / wl : 0.0f;
+			a_mag = (std::min)(mag, 1.0f);
+			static bool logged = false;
+			if (!logged) {
+				logged = true;
+				SKSE::log::info("direct input: first move - stick ({:+.2f}, {:+.2f}), heading {:.0f} deg -> wish ({:+.2f}, {:+.2f})",
+					pc->data.moveInputVec.x, pc->data.moveInputVec.y, yaw * 57.29578f, a_x, a_y);
+			}
+			return true;
+		}
+
+		// Jump timing (0.1.17 probe): when the Jump key went down, so takeoff can be measured against it.
+		std::atomic<std::int64_t> g_jumpKeyMs{ 0 };
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+
+		class JumpKeyWatch : public RE::BSTEventSink<RE::InputEvent*>
+		{
+		public:
+			static JumpKeyWatch* Get()
+			{
+				static JumpKeyWatch s;
+				return &s;
+			}
+			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
+			{
+				auto* ue = RE::UserEvents::GetSingleton();
+				for (auto* e = a_event ? *a_event : nullptr; e && ue; e = e->next) {
+					if (e->GetEventType() != RE::INPUT_EVENT_TYPE::kButton) {
+						continue;
+					}
+					auto* b = e->AsButtonEvent();
+					if (b && b->IsDown() && b->QUserEvent() == ue->jump) {
+						g_jumpKeyMs.store(NowMs());
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
 		// Dark Messiah pace for the player's current Skyrim movement mode (sprint > sneak > run > walk), times the
 		// player's SpeedMult so slows (frost, encumbrance spells) still work.
 		const char* PaceName(int a_mode) { return a_mode == 0 ? "sprint" : a_mode == 1 ? "sneak" : a_mode == 2 ? "run (DM default pace)" : "walk"; }
@@ -367,16 +440,23 @@ namespace Ashan::SlideFix
 			auto&       out = a_c->outVelocity.quad.m128_f32;
 			const auto& surf = a_c->surfaceInfo.surfaceVelocity.quad.m128_f32;
 
-			// Wish direction (horizontal, relative to whatever the player stands on).
-			float       wx = out[0] - surf[0];
-			float       wy = out[1] - surf[1];
-			const float wLen = std::sqrt(wx * wx + wy * wy);
-			int         mode = 3;
-			float       wishSpeed = 0.0f;
-			if (wLen > 1e-3f) {
+			// Wish direction (horizontal, relative to whatever the player stands on): the keys themselves (direct input),
+			// else the direction of the game's desired velocity.
+			float wx = out[0] - surf[0];
+			float wy = out[1] - surf[1];
+			float wLen = std::sqrt(wx * wx + wy * wy);
+			float stick = 1.0f;
+			if (float dx, dy, dm; DirectWish(player, dx, dy, dm)) {
+				wx = dx, wy = dy, stick = dm;
+				wLen = dm > 0.0f ? 1.0f : 0.0f;
+			} else if (wLen > 1e-3f) {
 				wx /= wLen;
 				wy /= wLen;
-				wishSpeed = WishSpeedFor(player, mode) / kHavokToGame;
+			}
+			int   mode = 3;
+			float wishSpeed = 0.0f;
+			if (wLen > 1e-3f) {
+				wishSpeed = WishSpeedFor(player, mode) * stick / kHavokToGame;
 				// Facing from the player's heading (Skyrim yaw: 0 = +Y, clockwise). 0.1.4 used controller forwardVec,
 				// which points the other way, so every direction got the backwards multiplier (run read 107 = 178 x 0.6).
 				const float yaw = player->GetAngleZ();
@@ -519,11 +599,20 @@ namespace Ashan::SlideFix
 
 			RE::hkVector4 current;
 			a_c->GetLinearVelocityImpl(current);  // what the character is actually doing (havok units/s)
-			auto&       out = a_c->outVelocity;    // what the game wants this frame (input + gravity)
-			const float wishX = out.quad.m128_f32[0];
-			const float wishY = out.quad.m128_f32[1];
-			float       vx = current.quad.m128_f32[0];
-			float       vy = current.quad.m128_f32[1];
+			auto& out = a_c->outVelocity;  // what the game wants this frame (input + gravity)
+			float wishX = out.quad.m128_f32[0];
+			float wishY = out.quad.m128_f32[1];
+			float vx = current.quad.m128_f32[0];
+			float vy = current.quad.m128_f32[1];
+
+			// Direct input: the keys' direction at the player's pace (Source wishspeed), else the game's wish.
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (float dx, dy, dm; DirectWish(player, dx, dy, dm)) {
+				int         mode = 3;
+				const float pace = dm > 0.0f ? WishSpeedFor(player, mode) * dm / kHavokToGame : 0.0f;
+				wishX = dx * pace;
+				wishY = dy * pace;
+			}
 
 			const float wishSpeed = std::sqrt(wishX * wishX + wishY * wishY);
 			if (wishSpeed > 1e-4f) {
@@ -785,9 +874,12 @@ namespace Ashan::SlideFix
 			const float gravityScale = (gWorld > 1.0f && gRise > 1.0f) ? gRise / gWorld : 1.0f;
 			const float saved = a_c->jumpHeight;
 			a_c->jumpHeight = saved * heightScale * gravityScale;
-			SKSE::log::info("jump: apex {:.1f} u (vanilla {:.1f}), takeoff {:.0f} u/s, rising gravity {:.0f} u/s^2",
+			const std::int64_t key = g_jumpKeyMs.exchange(0);
+			const std::int64_t lag = key > 0 ? NowMs() - key : -1;
+			SKSE::log::info("jump: apex {:.1f} u (vanilla {:.1f}), takeoff {:.0f} u/s, rising gravity {:.0f} u/s^2, {}",
 				saved * heightScale * kHavokToGame, saved * kHavokToGame,
-				std::sqrt(2.0f * gWorld * std::abs(a_c->jumpHeight) * kHavokToGame), gRise);
+				std::sqrt(2.0f * gWorld * std::abs(a_c->jumpHeight) * kHavokToGame), gRise,
+				lag >= 0 && lag < 2000 ? std::format("takeoff {} ms after the Jump key", lag) : std::string("no recent Jump key"));
 			g_origJumping(a_state, a_c);
 			a_c->jumpHeight = saved;
 		}
@@ -855,5 +947,13 @@ namespace Ashan::SlideFix
 			reinterpret_cast<void*>(g_origOnGround), reinterpret_cast<void*>(g_origInAir), reinterpret_cast<void*>(g_origJumping),
 			s.slideFix ? "on" : "off", s.airControl ? "Source (jump commitment)" : "vanilla outside slides",
 			s.jumpHeight > 0.0f ? std::format("{:.1f} u (Source)", s.jumpHeight) : std::string("vanilla"));
+	}
+
+	void InstallInputWatch()
+	{
+		if (auto* dm = RE::BSInputDeviceManager::GetSingleton()) {
+			dm->AddEventSink(JumpKeyWatch::Get());
+			SKSE::log::info("jump timing: watching the Jump key (takeoff delay logged with each jump)");
+		}
 	}
 }
