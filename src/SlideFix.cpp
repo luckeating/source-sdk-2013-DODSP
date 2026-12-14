@@ -100,8 +100,12 @@ namespace Ashan::SlideFix
 		// by tracing the hull down 2 units and reading the hit FACE's normal (CategorizePosition). Havok contact normals
 		// at convex corners are blends of the two faces (a 0/50-degree ramp lip read 37.5 = "walkable", the 0.1.5
 		// lip hang), so contacts can't own this. Rays can: a ray hit returns the real face normal.
-		// 9 rays straight down (foot centre + 8 points just inside the 18-unit flat bottom), from 4 u above the feet
-		// to 6 u below, with the controller's own collision filter (sees what the player collides with, not the player).
+		// 9 rays straight down (foot centre + 8 points just inside the 18-unit flat bottom), from 4 u above the feet,
+		// with the controller's own collision filter (sees what the player collides with, not the player).
+		// How deep a hit may be and still be "under the feet" depends on its slope: a flat bottom resting on a face
+		// tilted by t touches it with one rim point, so the rest of the footprint stands up to 2r tan(t) above it
+		// (60 deg: 62 u). 0.1.6 used a flat 6 u for every slope, so on steep faces most rays missed and the verdict
+		// was "nothing" - the player walked up the 60-degree ramp on its rim contact (0.1.6 lab, 11:27:38).
 		//   walkable hit (n.z >= limit)    -> GROUND   (any part of the footprint on walkable ground = standing; DM ledges)
 		//   only steep hits                -> STEEP    (slide)
 		//   nothing                        -> NONE     (the game's own fall / step-down logic decides)
@@ -135,7 +139,7 @@ namespace Ashan::SlideFix
 			RE::CFilter filter;
 			a_c->GetCollisionFilterInfo(filter);
 			const auto      feet = player->GetPosition();
-			constexpr float kRadius = 16.0f, kAbove = 4.0f, kBelow = 6.0f;
+			constexpr float kRadius = 16.0f, kAbove = 4.0f, kBelow = 130.0f, kSlack = 6.0f, kHullRadius = 18.0f;
 			constexpr float k = 1.0f / kHavokToGame;
 			float           sx = 0.0f, sy = 0.0f, sz = 0.0f;
 			int             answered = 0;
@@ -161,6 +165,11 @@ namespace Ashan::SlideFix
 				const auto& n = pick.rayOutput.normal.quad.m128_f32;
 				if (n[2] < 0.2f) {
 					continue;  // a wall, not something to stand or slide on
+				}
+				const float depth = (kAbove + kBelow) * pick.rayOutput.hitFraction - kAbove;  // below the feet, game units
+				const float tanT = std::sqrt((std::max)(1.0f - n[2] * n[2], 0.0f)) / n[2];
+				if (depth > kSlack + 2.0f * kHullRadius * tanT) {
+					continue;  // too far below to be what the player stands on (a lower step, the ground past a ledge)
 				}
 				if (n[2] >= a_c->zNormal) {
 					++r.walkable;
@@ -599,6 +608,19 @@ namespace Ashan::SlideFix
 			}
 		}
 
+		// Sprint jump: the player's JumpHandler::ProcessButton (ID 42423) refuses to jump while the sprinting bit
+		// (actorState1 0x100) is set, via ID 38986 at +0xFD. That call site is only used for this check.
+		using StateBits_t = bool (*)(void*, std::uint16_t);
+		StateBits_t g_origStateBits{ nullptr };
+
+		bool SprintJumpCheck(void* a_state, std::uint16_t a_mask)
+		{
+			if (a_mask == 0x100 && Settings::GetMovement().sprintJump) {
+				return false;  // "not sprinting" as far as the jump is concerned
+			}
+			return g_origStateBits(a_state, a_mask);
+		}
+
 		// Jump height owner for the player: the jumping handler is the one place the game turns jumpHeight into
 		// takeoff speed (every jump path - 37257, 37888, 0x7cf218 - only sets jumpHeight and asks for this state).
 		// Source: 21 HU = 37.3 u at player scale. Skyrim's own multipliers (actor scale, x2 swimming) are kept by
@@ -670,6 +692,17 @@ namespace Ashan::SlideFix
 		g_origOnGround = reinterpret_cast<Handler_t>(onGround.write_vfunc(kHandlerSlot, OnGroundHook));
 		g_origInAir = reinterpret_cast<Handler_t>(inAir.write_vfunc(kHandlerSlot, InAirHook));
 		g_origJumping = reinterpret_cast<Handler_t>(jumping.write_vfunc(kHandlerSlot, JumpingHook));
+		if (Settings::GetMovement().sprintJump) {
+			const REL::Relocation<std::uintptr_t> site{ REL::ID(42423), 0xFD };
+			const REL::Relocation<std::uintptr_t> stateBits{ REL::ID(38986) };
+			const auto* b = reinterpret_cast<const std::uint8_t*>(site.address());
+			if (b[0] == 0xE8 && site.address() + 5 + *reinterpret_cast<const std::int32_t*>(site.address() + 1) == stateBits.address()) {
+				g_origStateBits = reinterpret_cast<StateBits_t>(SKSE::GetTrampoline().write_call<5>(site.address(), SprintJumpCheck));
+				SKSE::log::info("sprint jump: enabled (jump handler's sprinting check bypassed)");
+			} else {
+				SKSE::log::info("sprint jump: call site not as expected - left vanilla");
+			}
+		}
 		const auto& s = Settings::GetMovement();
 		SKSE::log::info("state hooks: on-ground {:p}, in-air {:p}, jumping {:p}; slide fix {}, air control {}, jump height {}",
 			reinterpret_cast<void*>(g_origOnGround), reinterpret_cast<void*>(g_origInAir), reinterpret_cast<void*>(g_origJumping),

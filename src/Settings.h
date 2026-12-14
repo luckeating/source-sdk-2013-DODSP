@@ -30,6 +30,9 @@ namespace Ashan::Settings
 		float airWishCap{ 53.0f };
 		float airAccel{ 10.0f };
 
+		// Jump while sprinting (vanilla Skyrim refuses: JumpHandler 42423 bails if actorState sprinting). Source/DM allow it.
+		bool sprintJump{ true };
+
 		// Player jump apex, game units. Source 21 HU = 37.3 u. 0 = vanilla (fJumpHeightMin, 76).
 		float jumpHeight{ 37.3f };
 

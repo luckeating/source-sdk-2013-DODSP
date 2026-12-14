@@ -48,6 +48,7 @@ namespace Ashan::Settings
 				{ "fSlideAirWishCap", num(m.airWishCap) },  // 0.1.1 name
 				{ "fSlideAirAccel", num(m.airAccel) },      // 0.1.1 name
 				{ "fJumpHeight", num(m.jumpHeight) },
+				{ "bSprintJump", flag(m.sprintJump) },
 				{ "bSourceFallDamage", flag(m.sourceFallDamage) },
 				{ "fFallSafeHeight", num(m.fallSafeHeight) },
 				{ "fFallFatalHeight", num(m.fallFatalHeight) },
@@ -125,6 +126,7 @@ namespace Ashan::Settings
 		SKSE::log::info("settings: [Movement] fJumpHeight = {:.1f}{}, bSourceFallDamage = {}, fFallSafeHeight = {:.0f}, fFallFatalHeight = {:.0f}, fFallFatalDamage = {:.0f}",
 			m.jumpHeight, m.jumpHeight > 0.0f ? "" : " (vanilla)", m.sourceFallDamage ? 1 : 0, m.fallSafeHeight, m.fallFatalHeight,
 			m.fallFatalDamage);
+		SKSE::log::info("settings: [Movement] bSprintJump = {}", m.sprintJump ? 1 : 0);
 		SKSE::log::info("settings: [Movement] fHullBottomCone = {:.1f}{}, bSourceGravity = {}, fGravity = {:.0f}",
 			m.hullBottomCone, m.hullBottomCone < 0.0f ? " (vanilla hull)" : "", m.sourceGravity ? 1 : 0, m.gravity);
 		SKSE::log::info("settings: [Movement] bSourceGroundMove = {}, friction {:.1f}, accel {:.1f}, stop speed {:.0f}; speeds run {:.0f} walk {:.0f} sprint {:.0f} sneak {:.0f} back x{:.2f}",
