@@ -34,6 +34,7 @@ namespace Ashan::SlideFix
 		constexpr std::uint32_t kSupport = 1u << 8;
 		constexpr std::uint32_t kCanJump = 1u << 10;
 		constexpr std::uint32_t kTryStep = 1u << 2;
+		constexpr std::uint32_t kNoFriction = 1u << 3;  // "has movement input": off = Bethesda grips walkable contacts (79130)
 		constexpr std::uint32_t kAllowJumpNoContact = 1u << 4;
 		constexpr std::uint32_t kStateInAir = 2;
 		constexpr std::uint32_t kSliding = 1;
@@ -438,6 +439,15 @@ namespace Ashan::SlideFix
 			const float* n = a_groundN ? a_groundN : a_c->supportNorm.quad.m128_f32;
 			if (a_c->supportCount > 0 && HavokSupport(a_c) != 0 && n[2] > 0.3f) {
 				out[2] = surf[2] - (n[0] * vx + n[1] * vy) / n[2];
+			}
+
+			// Momentum: Bethesda's constraint callback (79130) grips any walkable contact with extraDownStaticFriction
+			// 5.77 whenever the "moving" flag (0x8, set from movement input) is clear - the stuck landing of 0.0.6,
+			// and why a slide ended in a dead stop the moment the keys were released (0.1.10 lab: speed 0 within
+			// 0.2 s of every ramp landing). Invariant: on the ground, Source friction above is the ONLY thing that
+			// slows the player; the game's grip only holds a player who has actually stopped.
+			if (std::sqrt(vx * vx + vy * vy) * kHavokToGame > 5.0f) {
+				Flags(a_c) |= kNoFriction;
 			}
 		}
 

@@ -54,6 +54,7 @@ namespace Ashan::Settings
 				{ "fFallFatalHeight", num(m.fallFatalHeight) },
 				{ "fFallFatalDamage", num(m.fallFatalDamage) },
 				{ "fHullBottomCone", num(m.hullBottomCone) },
+				{ "fCrouchHeight", num(m.crouchHeight) },
 				{ "bSourceGravity", flag(m.sourceGravity) },
 				{ "fGravity", num(m.gravity) },
 				{ "bSourceGroundMove", flag(m.sourceGroundMove) },
@@ -110,6 +111,7 @@ namespace Ashan::Settings
 		m.fallFatalHeight = (std::max)(m.fallFatalHeight, m.fallSafeHeight + 1.0f);
 		m.fallFatalDamage = (std::max)(m.fallFatalDamage, 0.0f);
 		m.hullBottomCone = (std::min)(m.hullBottomCone, 40.0f);
+		m.crouchHeight = (std::clamp)(m.crouchHeight, 40.0f, 120.0f);
 		m.gravity = (std::clamp)(m.gravity, 100.0f, 5000.0f);
 		m.groundFriction = (std::clamp)(m.groundFriction, 0.0f, 50.0f);
 		m.groundAccel = (std::clamp)(m.groundAccel, 0.1f, 100.0f);
@@ -126,7 +128,7 @@ namespace Ashan::Settings
 		SKSE::log::info("settings: [Movement] fJumpHeight = {:.1f}{}, bSourceFallDamage = {}, fFallSafeHeight = {:.0f}, fFallFatalHeight = {:.0f}, fFallFatalDamage = {:.0f}",
 			m.jumpHeight, m.jumpHeight > 0.0f ? "" : " (vanilla)", m.sourceFallDamage ? 1 : 0, m.fallSafeHeight, m.fallFatalHeight,
 			m.fallFatalDamage);
-		SKSE::log::info("settings: [Movement] bSprintJump = {}", m.sprintJump ? 1 : 0);
+		SKSE::log::info("settings: [Movement] bSprintJump = {}, fCrouchHeight = {:.0f}", m.sprintJump ? 1 : 0, m.crouchHeight);
 		SKSE::log::info("settings: [Movement] fHullBottomCone = {:.1f}{}, bSourceGravity = {}, fGravity = {:.0f}",
 			m.hullBottomCone, m.hullBottomCone < 0.0f ? " (vanilla hull)" : "", m.sourceGravity ? 1 : 0, m.gravity);
 		SKSE::log::info("settings: [Movement] bSourceGroundMove = {}, friction {:.1f}, accel {:.1f}, stop speed {:.0f}; speeds run {:.0f} walk {:.0f} sprint {:.0f} sneak {:.0f} back x{:.2f}",

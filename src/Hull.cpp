@@ -48,6 +48,53 @@ namespace Ashan::Hull
 			return result;
 		}
 
+		// Crouch-hull groundwork (0.1.11, no swap yet): build a second hull from the same 18 points with the top
+		// lowered to fCrouchHeight above the bottom tip, through the game's own hull builder, and report whether its
+		// data could be copied into the standing hull in place (same vertex and plane counts = same array sizes).
+		void* g_crouchShape{ nullptr };
+
+		void TestCrouchHull(const RE::hkVector4* a_standingPts, void* a_standingShape)
+		{
+			const float tipZ = a_standingPts[0].quad.m128_f32[2];
+			const float topRingZ = a_standingPts[9].quad.m128_f32[2];
+			const float topTipZ = a_standingPts[17].quad.m128_f32[2];
+			bool        layout = topTipZ > topRingZ;
+			for (int i = 10; i <= 16 && layout; ++i) {
+				layout = std::abs(a_standingPts[i].quad.m128_f32[2] - topRingZ) < 1e-4f;
+			}
+			if (!layout) {
+				SKSE::log::info("crouch hull: top points not in the expected order - test skipped");
+				return;
+			}
+			const float newTopTip = tipZ + Settings::GetMovement().crouchHeight / kHavokToGame;
+			const float newTopRing = newTopTip - (topTipZ - topRingZ);
+			alignas(16) RE::hkVector4 pts[18];
+			for (int i = 0; i < 18; ++i) {
+				pts[i] = a_standingPts[i];
+			}
+			for (int i = 9; i <= 16; ++i) {
+				pts[i].quad.m128_f32[2] = newTopRing;
+			}
+			pts[17].quad.m128_f32[2] = newTopTip;
+			hkArrayVec4 arr{ pts, 18, static_cast<std::int32_t>(18u | 0x80000000u) };  // DONT_DEALLOCATE: our buffer
+			void*       crouch = g_origMakeHull(&arr);
+			auto*       a = skyrim_cast<RE::hkpConvexVerticesShape*>(static_cast<RE::hkpShape*>(a_standingShape));
+			auto*       b = crouch ? skyrim_cast<RE::hkpConvexVerticesShape*>(static_cast<RE::hkpShape*>(crouch)) : nullptr;
+			if (!a || !b) {
+				SKSE::log::info("crouch hull: builder did not return two convex-vertices hulls ({} / {}) - swap NOT possible", a != nullptr,
+					b != nullptr);
+				return;
+			}
+			g_crouchShape = crouch;  // kept for 0.1.12 (one reference, never added to the world)
+			const bool same = a->numVertices == b->numVertices && a->planeEquations.size() == b->planeEquations.size() &&
+			                  a->rotatedVertices.size() == b->rotatedVertices.size();
+			SKSE::log::info(
+				"crouch hull: test build {:.0f} u tall - standing {} verts / {} planes / {} vertex blocks, crouch {} / {} / {}, connectivity {} / {} -> in-place swap {}",
+				(newTopTip - tipZ) * kHavokToGame, a->numVertices, a->planeEquations.size(), a->rotatedVertices.size(), b->numVertices,
+				b->planeEquations.size(), b->rotatedVertices.size(), static_cast<const void*>(a->connectivity), static_cast<const void*>(b->connectivity),
+				same ? "POSSIBLE (same array sizes)" : "NOT possible (sizes differ)");
+		}
+
 		void* MakeHullHook(hkArrayVec4* a_points)
 		{
 			const float cone = Settings::GetMovement().hullBottomCone;
@@ -72,7 +119,11 @@ namespace Ashan::Hull
 					}
 				}
 			}
-			return g_origMakeHull(a_points);
+			void* shape = g_origMakeHull(a_points);
+			if (t_buildingPlayer && shape && a_points && a_points->data && a_points->size == 18) {
+				TestCrouchHull(a_points->data, shape);
+			}
+			return shape;
 		}
 
 		template <class F>

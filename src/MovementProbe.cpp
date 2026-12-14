@@ -125,6 +125,27 @@ namespace Ashan::MovementProbe
 			auto*               list = skyrim_cast<RE::hkpListShape*>(const_cast<RE::hkpShape*>(shape));
 			if (list) {
 				SKSE::log::info("hull: list shape with {} children", list->childInfo.size());
+				// Crouch-hull groundwork (0.1.11): what is every piece of the player's collision?
+				for (std::uint32_t i = 0; i < list->childInfo.size(); ++i) {
+					const RE::hkpShape* child = list->childInfo[i].shape;
+					if (!child) {
+						SKSE::log::info("hull: child {} = none", i);
+						continue;
+					}
+					const char* type = typeid(*child).name();
+					if (auto* cvs = skyrim_cast<RE::hkpConvexVerticesShape*>(const_cast<RE::hkpShape*>(child))) {
+						const auto& c = cvs->aabbCenter.quad.m128_f32;
+						const auto& h = cvs->aabbHalfExtents.quad.m128_f32;
+						SKSE::log::info("hull: child {} = {} : {} vertices, {} planes, z {:.1f}..{:.1f}, half-width {:.1f} (game units)", i, type,
+							cvs->numVertices, cvs->planeEquations.size(), (c[2] - h[2]) * kHavokToGame, (c[2] + h[2]) * kHavokToGame,
+							h[0] * kHavokToGame);
+					} else if (auto* cap = skyrim_cast<RE::hkpCapsuleShape*>(const_cast<RE::hkpShape*>(child))) {
+						SKSE::log::info("hull: child {} = {} : z {:.1f}..{:.1f}, radius {:.1f} (game units)", i, type,
+							cap->vertexA.quad.m128_f32[2] * kHavokToGame, cap->vertexB.quad.m128_f32[2] * kHavokToGame, cap->radius * kHavokToGame);
+					} else {
+						SKSE::log::info("hull: child {} = {}", i, type);
+					}
+				}
 				shape = list->childInfo.size() > 0 ? list->childInfo[0].shape : nullptr;
 			}
 
@@ -293,8 +314,14 @@ namespace Ashan::MovementProbe
 			RE::hkVector4 vel;
 			controller->GetLinearVelocityImpl(vel);
 			const float hSpeed = std::hypot(X(vel), Y(vel)) * kHavokToGame;
-			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) speed {:.0f} u/s state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
-				pos.x, pos.y, pos.z, hSpeed, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
+			// Crouch groundwork: first-person camera height above the feet, and whether the player is sneaking.
+			std::string eye = "";
+			if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot && cam->IsInFirstPerson()) {
+				const auto* st = player->AsActorState();
+				eye = std::format(" eye {:.0f}{}", cam->cameraRoot->world.translate.z - pos.z, st && st->IsSneaking() ? " SNEAK" : "");
+			}
+			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}){} speed {:.0f} u/s state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
+				pos.x, pos.y, pos.z, eye, hSpeed, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
 				Raw32(controller->flags), controller->supportCount, controller->unk31C ? " all-steep" : "", controller->fallTime, IsNoclipOn() ? " NOCLIP(tcl)" : "");
 
 			if (line != g_lastLine || ++g_samplesSinceLog >= 20) {
