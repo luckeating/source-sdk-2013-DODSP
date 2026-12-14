@@ -16,4 +16,9 @@ namespace Ashan::FallDamage
 	// The game's gravity for this controller, game units/s^2 (world gravity x controller gravity scale),
 	// read the same way the game's jump handler (ID 80102) reads it.
 	float GravityUnits(RE::bhkCharacterController* a_controller);
+
+	// The single owner of "what gravity does the player move under", game units/s^2.
+	// Source gravity on: the setting, rising and falling alike. Off: vanilla - world gravity rising,
+	// x fInAirFallingCharGravityMult:Havok (1.35, ID 389444) falling. Used by fall damage, jump and in-air.
+	float PlayerGravity(RE::bhkCharacterController* a_controller, bool a_falling);
 }

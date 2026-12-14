@@ -52,6 +52,18 @@ namespace Ashan::Settings
 				{ "fFallSafeHeight", num(m.fallSafeHeight) },
 				{ "fFallFatalHeight", num(m.fallFatalHeight) },
 				{ "fFallFatalDamage", num(m.fallFatalDamage) },
+				{ "fHullBottomCone", num(m.hullBottomCone) },
+				{ "bSourceGravity", flag(m.sourceGravity) },
+				{ "fGravity", num(m.gravity) },
+				{ "bSourceGroundMove", flag(m.sourceGroundMove) },
+				{ "fGroundFriction", num(m.groundFriction) },
+				{ "fGroundAccel", num(m.groundAccel) },
+				{ "fStopSpeed", num(m.stopSpeed) },
+				{ "fSpeedRun", num(m.speedRun) },
+				{ "fSpeedWalk", num(m.speedWalk) },
+				{ "fSpeedSprint", num(m.speedSprint) },
+				{ "fSpeedSneak", num(m.speedSneak) },
+				{ "fBackSpeedMult", num(m.backSpeedMult) },
 			};
 		}
 	}
@@ -96,6 +108,15 @@ namespace Ashan::Settings
 		m.fallSafeHeight = (std::max)(m.fallSafeHeight, 0.0f);
 		m.fallFatalHeight = (std::max)(m.fallFatalHeight, m.fallSafeHeight + 1.0f);
 		m.fallFatalDamage = (std::max)(m.fallFatalDamage, 0.0f);
+		m.hullBottomCone = (std::min)(m.hullBottomCone, 40.0f);
+		m.gravity = (std::clamp)(m.gravity, 100.0f, 5000.0f);
+		m.groundFriction = (std::clamp)(m.groundFriction, 0.0f, 50.0f);
+		m.groundAccel = (std::clamp)(m.groundAccel, 0.1f, 100.0f);
+		m.stopSpeed = (std::max)(m.stopSpeed, 0.0f);
+		for (float* v : { &m.speedRun, &m.speedWalk, &m.speedSprint, &m.speedSneak }) {
+			*v = (std::clamp)(*v, 1.0f, 2000.0f);
+		}
+		m.backSpeedMult = (std::clamp)(m.backSpeedMult, 0.1f, 1.0f);
 
 		SKSE::log::info("settings: [Movement] fMaxSlopeDeg = {:.2f}{}, fHavokMaxSlopeDeg = {:.2f}", m.maxSlopeDeg,
 			m.maxSlopeDeg >= 90.0f ? " (vanilla, slope fix off)" : "", m.havokMaxSlopeDeg);
@@ -104,6 +125,11 @@ namespace Ashan::Settings
 		SKSE::log::info("settings: [Movement] fJumpHeight = {:.1f}{}, bSourceFallDamage = {}, fFallSafeHeight = {:.0f}, fFallFatalHeight = {:.0f}, fFallFatalDamage = {:.0f}",
 			m.jumpHeight, m.jumpHeight > 0.0f ? "" : " (vanilla)", m.sourceFallDamage ? 1 : 0, m.fallSafeHeight, m.fallFatalHeight,
 			m.fallFatalDamage);
+		SKSE::log::info("settings: [Movement] fHullBottomCone = {:.1f}{}, bSourceGravity = {}, fGravity = {:.0f}",
+			m.hullBottomCone, m.hullBottomCone < 0.0f ? " (vanilla hull)" : "", m.sourceGravity ? 1 : 0, m.gravity);
+		SKSE::log::info("settings: [Movement] bSourceGroundMove = {}, friction {:.1f}, accel {:.1f}, stop speed {:.0f}; speeds run {:.0f} walk {:.0f} sprint {:.0f} sneak {:.0f} back x{:.2f}",
+			m.sourceGroundMove ? 1 : 0, m.groundFriction, m.groundAccel, m.stopSpeed, m.speedRun, m.speedWalk, m.speedSprint, m.speedSneak,
+			m.backSpeedMult);
 	}
 
 	const Movement& GetMovement() { return g_movement; }

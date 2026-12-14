@@ -167,6 +167,121 @@ namespace Ashan::SlideFix
 			NoteSliding(true, a_c, a_why);
 		}
 
+		float StepTime(RE::bhkCharacterController* a_c)
+		{
+			const float dt = a_c->stepInfo.deltaTime;
+			return (dt > 0.0f && dt < 0.1f) ? dt : 1.0f / 60.0f;
+		}
+
+		// Dark Messiah pace for the player's current Skyrim movement mode (sprint > sneak > run > walk), times the
+		// player's SpeedMult so slows (frost, encumbrance spells) still work.
+		const char* PaceName(int a_mode) { return a_mode == 0 ? "sprint" : a_mode == 1 ? "sneak" : a_mode == 2 ? "run (DM default pace)" : "walk"; }
+
+		float WishSpeedFor(RE::PlayerCharacter* a_player, int& a_mode)
+		{
+			const auto& s = Settings::GetMovement();
+			const auto* st = a_player->AsActorState();
+			float       speed = s.speedWalk;
+			a_mode = 3;
+			if (st && st->IsSprinting()) {
+				speed = s.speedSprint, a_mode = 0;
+			} else if (st && st->IsSneaking()) {
+				speed = s.speedSneak, a_mode = 1;
+			} else if (st && st->IsRunning()) {
+				speed = s.speedRun, a_mode = 2;
+			}
+			float mult = 1.0f;
+			if (auto* av = a_player->AsActorValueOwner()) {
+				mult = (std::clamp)(av->GetActorValue(RE::ActorValue::kSpeedMult) / 100.0f, 0.1f, 3.0f);
+			}
+			return speed * mult;
+		}
+
+		// Source ground movement (gamemovement.cpp Friction + Accelerate, DM values), the single owner of the
+		// player's horizontal velocity on walkable ground. The game's on-ground handler (80106) has just asked
+		// Havok's movement util for "desired velocity, gain 1.0" (instant) and projected it onto the slope; only its
+		// DIRECTION is kept, as the wish. Speed comes from DM's table; the player keeps their real velocity and
+		// friction / acceleration move it toward the wish, like Source: quick starts, firm stops, no instant snap.
+		void GroundMove(RE::bhkCharacterController* a_c)
+		{
+			const auto& s = Settings::GetMovement();
+			auto*       player = RE::PlayerCharacter::GetSingleton();
+			if (!s.sourceGroundMove || !player) {
+				return;
+			}
+			const float dt = StepTime(a_c);
+			auto&       out = a_c->outVelocity.quad.m128_f32;
+			const auto& surf = a_c->surfaceInfo.surfaceVelocity.quad.m128_f32;
+
+			// Wish direction (horizontal, relative to whatever the player stands on).
+			float       wx = out[0] - surf[0];
+			float       wy = out[1] - surf[1];
+			const float wLen = std::sqrt(wx * wx + wy * wy);
+			int         mode = 3;
+			float       wishSpeed = 0.0f;
+			if (wLen > 1e-3f) {
+				wx /= wLen;
+				wy /= wLen;
+				wishSpeed = WishSpeedFor(player, mode) / kHavokToGame;
+				const auto& f = a_c->forwardVec.quad.m128_f32;
+				const float fLen = std::sqrt(f[0] * f[0] + f[1] * f[1]);
+				if (fLen > 1e-4f) {
+					const float d = (wx * f[0] + wy * f[1]) / fLen;  // 1 forward, -1 straight back
+					if (d < 0.0f) {
+						wishSpeed *= 1.0f - (1.0f - s.backSpeedMult) * -d;  // sv_backspeed
+					}
+				}
+			}
+			static int s_lastMode = -1;
+			if (wishSpeed > 0.0f && mode != s_lastMode) {
+				s_lastMode = mode;
+				SKSE::log::info("ground: {} -> {:.0f} u/s forward", PaceName(mode), WishSpeedFor(player, mode));
+			}
+
+			// Real velocity, relative to the surface.
+			RE::hkVector4 current;
+			a_c->GetLinearVelocityImpl(current);
+			float vx = current.quad.m128_f32[0] - surf[0];
+			float vy = current.quad.m128_f32[1] - surf[1];
+
+			// Friction: control = max(speed, stopspeed); drop = control * friction * dt.
+			const float speed = std::sqrt(vx * vx + vy * vy);
+			if (speed > 1e-4f) {
+				const float control = (std::max)(speed, s.stopSpeed / kHavokToGame);
+				const float newSpeed = (std::max)(speed - control * s.groundFriction * dt, 0.0f);
+				vx *= newSpeed / speed;
+				vy *= newSpeed / speed;
+			}
+			// Accelerate: add up to accel * dt * wishspeed along the wish, never past wishspeed.
+			if (wishSpeed > 0.0f) {
+				const float add = wishSpeed - (vx * wx + vy * wy);
+				if (add > 0.0f) {
+					const float acc = (std::min)(s.groundAccel * dt * wishSpeed, add);
+					vx += acc * wx;
+					vy += acc * wy;
+				}
+			}
+
+			// Back onto the ground plane (horizontal speed kept, as Source moves along the ground).
+			out[0] = vx + surf[0];
+			out[1] = vy + surf[1];
+			const auto& n = a_c->supportNorm.quad.m128_f32;
+			if (n[2] > 0.3f) {
+				out[2] = surf[2] - (n[0] * vx + n[1] * vy) / n[2];
+			}
+		}
+
+		// Vanilla in-air gravity this step, havok units/s^2: world x controller scale, x fInAirFallingCharGravityMult
+		// once below the fall start (exactly the in-air handler's test at 0x10c7ee3, read BEFORE it runs).
+		float VanillaAirGravity(RE::bhkCharacterController* a_c)
+		{
+			static REL::Relocation<float*> fallingMult{ REL::ID(389444) };
+			RE::hkVector4 pos;
+			a_c->GetPosition(pos, true);
+			const bool rising = pos.quad.m128_f32[2] * kHavokToGame > a_c->fallStartHeight;
+			return FallDamage::GravityUnits(a_c) / kHavokToGame * (rising ? 1.0f : *fallingMult.get());
+		}
+
 		void OnGroundHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
 			const bool player = PlayerOnFoot(a_c);
@@ -192,8 +307,9 @@ namespace Ashan::SlideFix
 				SwitchToInAir(a_c, "hover");
 				return;
 			}
-			// Really on the ground this step (both steep cases above leave the player falling): landing check.
+			// Really on the ground this step (both steep cases above leave the player falling).
 			if (player) {
+				GroundMove(a_c);
 				FallDamage::NoteOnGround(a_c);
 			}
 		}
@@ -345,8 +461,19 @@ namespace Ashan::SlideFix
 			if (sliding) {
 				Flags(a_c) &= ~(kSupport | kCanJump);
 			}
+			const bool  ownGravity = player && Settings::GetMovement().sourceGravity;
+			const float vanillaG = ownGravity ? VanillaAirGravity(a_c) : 0.0f;
 			g_origInAir(a_state, a_c);
-			if (player && (sliding || Settings::GetMovement().airControl)) {
+			// The handler hands over to on-ground itself on landing (and runs that handler, which owns this step's
+			// velocity then): the air rules below only apply while the player is still in the air.
+			const bool stillInAir = a_c && CurrentState(a_c) == kStateInAir;
+			// Source gravity: swap the handler's gravity term for ours (one value, rising and falling alike);
+			// everything else the handler did to the vertical velocity is kept.
+			if (ownGravity && stillInAir) {
+				const float ours = FallDamage::PlayerGravity(a_c, true) / kHavokToGame;
+				a_c->outVelocity.quad.m128_f32[2] += (vanillaG - ours) * StepTime(a_c);
+			}
+			if (player && stillInAir && (sliding || Settings::GetMovement().airControl)) {
 				AirAccelerate(a_c);
 			}
 			if (sliding) {
@@ -367,20 +494,23 @@ namespace Ashan::SlideFix
 			const float want = Settings::GetMovement().jumpHeight;
 			const auto  wanted = a_c ? WantState(a_c) : 0u;
 			const bool  jumpsNow = a_c && wanted != 0 && wanted != 3;  // the handler's own early-out (80102)
-			if (!(want > 0.0f) || !jumpsNow || !PlayerOnFoot(a_c)) {
+			if (!jumpsNow || !PlayerOnFoot(a_c)) {
 				g_origJumping(a_state, a_c);
 				return;
 			}
 			static RE::Setting* gmst = RE::GameSettingCollection::GetSingleton()->GetSetting("fJumpHeightMin");
 			const float vanilla = gmst ? gmst->GetFloat() : 0.0f;
-			if (!(vanilla > 0.0f)) {
-				g_origJumping(a_state, a_c);
-				return;
-			}
+			const float heightScale = (want > 0.0f && vanilla > 0.0f) ? want / vanilla : 1.0f;
+			// The handler takes off at sqrt(2 g h) with WORLD gravity; the player rises under PlayerGravity, so h is
+			// scaled by their ratio to keep the apex where it should be.
+			const float gWorld = FallDamage::GravityUnits(a_c);
+			const float gRise = FallDamage::PlayerGravity(a_c, false);
+			const float gravityScale = (gWorld > 1.0f && gRise > 1.0f) ? gRise / gWorld : 1.0f;
 			const float saved = a_c->jumpHeight;
-			a_c->jumpHeight = saved * (want / vanilla);
-			SKSE::log::info("jump: {:.1f} u high (vanilla {:.1f}), gravity {:.0f} u/s^2", a_c->jumpHeight * kHavokToGame,
-				saved * kHavokToGame, FallDamage::GravityUnits(a_c));
+			a_c->jumpHeight = saved * heightScale * gravityScale;
+			SKSE::log::info("jump: apex {:.1f} u (vanilla {:.1f}), takeoff {:.0f} u/s, rising gravity {:.0f} u/s^2",
+				saved * heightScale * kHavokToGame, saved * kHavokToGame,
+				std::sqrt(2.0f * gWorld * std::abs(a_c->jumpHeight) * kHavokToGame), gRise);
 			g_origJumping(a_state, a_c);
 			a_c->jumpHeight = saved;
 		}

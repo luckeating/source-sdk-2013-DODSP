@@ -40,6 +40,32 @@ namespace Ashan::Settings
 		float fallSafeHeight{ 411.0f };
 		float fallFatalHeight{ 1261.0f };
 		float fallFatalDamage{ 100.0f };
+
+		// Player hull bottom: height of the cone under the bottom ring, game units. Vanilla = the step height (31).
+		// Small = flat bottom (stand on ledges like Source/DM). Below 0 = leave the hull vanilla.
+		float hullBottomCone{ 2.0f };
+
+		// Source gravity for the player, game units/s^2, the same rising and falling (sv_gravity 600 HU = 1067).
+		// Vanilla: 687 rising, 927 falling (fInAirFallingCharGravityMult 1.35). Jump height is kept by scaling
+		// the takeoff speed to this gravity.
+		bool  sourceGravity{ true };
+		float gravity{ 1067.0f };
+
+		// Source ground movement for the player (gamemovement.cpp Friction + Accelerate, DM values):
+		// sv_friction 4, sv_accelerate 10, sv_stopspeed 50 HU = 89 u/s.
+		bool  sourceGroundMove{ true };
+		float groundFriction{ 4.0f };
+		float groundAccel{ 10.0f };
+		float stopSpeed{ 89.0f };
+
+		// Dark Messiah speeds at player scale (server.dll defaults x 1.778): default pace hl2_walkspeed 100 = 178,
+		// slow (ALT) hl2_normspeed 60 = 107, sprint 180 = 320, crouch 50 = 89, backwards sv_backspeed 0.6.
+		// Skyrim's always-run = DM default pace, Skyrim walk = DM slow walk.
+		float speedRun{ 178.0f };
+		float speedWalk{ 107.0f };
+		float speedSprint{ 320.0f };
+		float speedSneak{ 89.0f };
+		float backSpeedMult{ 0.6f };
 	};
 
 	void Load();

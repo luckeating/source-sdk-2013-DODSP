@@ -1,10 +1,12 @@
-// AshanCore - stage 1d: movement probe + slope limit + slide fix + Source air control, jump and fall damage
-// (MovementProbe, Settings, SlideFix = state-handler hooks, FallDamage).
+// AshanCore - stage 1e: Source/Dark Messiah movement for the player: slope limit + slides, air control, jump, gravity,
+// ground friction/acceleration and DM speeds (SlideFix = state-handler hooks), fall damage (FallDamage), flat-bottom
+// hull (Hull), and the movement probe (MovementProbe).
 // Logs on load, prints to the console once game data has loaded, and logs the player's
 // character controller from the moment game data loads, however the player enters the world
 // (save, new game, or coc from the main menu).
 
 #include "FallDamage.h"
+#include "Hull.h"
 #include "MovementProbe.h"
 #include "Settings.h"
 #include "SlideFix.h"
@@ -26,13 +28,14 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// Trampoline: two 5-byte call patches (fall damage) need 2 x 14 bytes.
-	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 64 });
+	// Trampoline: four 5-byte call patches (fall damage x2, hull x2), 14 bytes each.
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 128 });
 
 	SKSE::log::info("Skyrim runtime {}", REL::Module::get().version());
 	Ashan::Settings::Load();
 	Ashan::SlideFix::Install();
 	Ashan::FallDamage::Install();
+	Ashan::Hull::Install();
 
 	if (auto* messaging = SKSE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnSKSEMessage);

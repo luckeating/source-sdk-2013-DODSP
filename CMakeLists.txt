@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(AshanCore VERSION 0.1.2 LANGUAGES CXX)
+project(AshanCore VERSION 0.1.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,7 +13,7 @@ add_commonlibsse_plugin(${PROJECT_NAME}
 	NAME "AshanCore"
 	AUTHOR "Luc"
 	VERSION ${PROJECT_VERSION}
-	SOURCES src/main.cpp src/MovementProbe.cpp src/MovementProbe.h src/Settings.cpp src/Settings.h src/SlideFix.cpp src/SlideFix.h src/FallDamage.cpp src/FallDamage.h)
+	SOURCES src/main.cpp src/MovementProbe.cpp src/MovementProbe.h src/Settings.cpp src/Settings.h src/SlideFix.cpp src/SlideFix.h src/FallDamage.cpp src/FallDamage.h src/Hull.cpp src/Hull.h)
 
 # CommonLibSSE-NG headers are PCH-dependent.
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/pch.h)

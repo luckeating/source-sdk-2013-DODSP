@@ -222,8 +222,9 @@ namespace Ashan::MovementProbe
 			// same number that sizes the bottom cone) to +0x30C, and step reach = height x cos47/sin47 to +0x310.
 			SKSE::log::info("step: height {:.1f} u (step test passes below ~1/3 of it without the extra check), reach {:.1f} u",
 				a_controller->unk30C * kHavokToGame, a_controller->unk310 * kHavokToGame);
-			SKSE::log::info("gravity: {:.0f} u/s^2 (world x controller scale {:.3f})", FallDamage::GravityUnits(a_controller),
-				a_controller->gravity);
+			SKSE::log::info("gravity: world {:.0f} u/s^2 (controller scale {:.3f}); player moves under {:.0f} rising, {:.0f} falling",
+				FallDamage::GravityUnits(a_controller), a_controller->gravity, FallDamage::PlayerGravity(a_controller, false),
+				FallDamage::PlayerGravity(a_controller, true));
 
 			auto* proxy = GetProxy(a_controller);
 			if (!proxy) {
@@ -289,8 +290,11 @@ namespace Ashan::MovementProbe
 			const float suppZ = Z(controller->supportNorm);
 
 			// Whole-unit position so standing still doesn't spam; heartbeat every ~10 s.
-			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
-				pos.x, pos.y, pos.z, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
+			RE::hkVector4 vel;
+			controller->GetLinearVelocityImpl(vel);
+			const float hSpeed = std::hypot(X(vel), Y(vel)) * kHavokToGame;
+			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) speed {:.0f} u/s state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
+				pos.x, pos.y, pos.z, hSpeed, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
 				Raw32(controller->flags), controller->supportCount, controller->unk31C ? " all-steep" : "", controller->fallTime, IsNoclipOn() ? " NOCLIP(tcl)" : "");
 
 			if (line != g_lastLine || ++g_samplesSinceLog >= 20) {

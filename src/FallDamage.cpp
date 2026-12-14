@@ -16,6 +16,7 @@
 //   Callers:  ID 37336 +0x35 (mult 0.25)   ID 37998 +0xAB (landing, mult 1.0) -> Actor::DoDamage.
 //   ID 78269  fall height = fallStartHeight - z (game units), the input both callers pass.
 //   ID 77838  world gravity vector for the controller's havok world (used by the jump handler 80102).
+//   ID 389444 fInAirFallingCharGravityMult:Havok (1.35): the in-air handler's gravity multiplier past the apex.
 
 namespace Ashan::FallDamage
 {
@@ -63,7 +64,9 @@ namespace Ashan::FallDamage
 		void Land(RE::bhkCharacterController* a_c, float a_impact)
 		{
 			const auto& s = Settings::GetMovement();
-			const float g = GravityUnits(a_c);
+			// The gravity the player actually falls with (one owner: PlayerGravity). 0.1.2 used world gravity
+			// (687) while vanilla falls at 927, which put the safe speed too low (356-unit drops hurt).
+			const float g = PlayerGravity(a_c, true);
 			if (!(g > 1.0f)) {
 				return;
 			}
@@ -126,6 +129,16 @@ namespace Ashan::FallDamage
 		}
 		const auto& q = g->quad.m128_f32;
 		return std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) * std::abs(a_c->gravity) * kHavokToGame;
+	}
+
+	float PlayerGravity(RE::bhkCharacterController* a_c, bool a_falling)
+	{
+		const auto& s = Settings::GetMovement();
+		if (s.sourceGravity) {
+			return s.gravity;
+		}
+		static REL::Relocation<float*> fallingMult{ REL::ID(389444) };  // fInAirFallingCharGravityMult:Havok
+		return GravityUnits(a_c) * (a_falling ? (std::max)(*fallingMult.get(), 0.0f) : 1.0f);
 	}
 
 	void NoteInAir(RE::bhkCharacterController* a_c)
