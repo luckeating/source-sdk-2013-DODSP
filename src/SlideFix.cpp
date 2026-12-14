@@ -59,13 +59,29 @@ namespace Ashan::SlideFix
 			return player && player->GetCharController() == a_c;
 		}
 
-		bool IsSliding(RE::bhkCharacterController* a_c) { return HavokSupport(a_c) == kSliding; }
+		// One owner for "too steep to stand on": the surface angle, Source's rule (ground normal z >= limit).
+		// Havok's own verdict runs a friction-weighted test that can call a too-steep face "supported" while
+		// standing still (0.0.6 lab run, 46 deg ramp), so it is only trusted for "nothing under you".
+		bool IsSliding(RE::bhkCharacterController* a_c)
+		{
+			const auto support = HavokSupport(a_c);
+			if (support == 0) {
+				return false;  // unsupported: ordinary free fall, the game handles it
+			}
+			if (support == kSliding) {
+				return true;
+			}
+			const float nz = a_c->surfaceInfo.surfaceNormal.quad.m128_f32[2];
+			const float limitCos = std::cos(Settings::GetMovement().maxSlopeDeg * std::numbers::pi_v<float> / 180.0f);
+			return nz > 0.0f && nz < limitCos - 1e-4f;
+		}
 
 		void NoteSliding(bool a_now, RE::bhkCharacterController* a_c)
 		{
 			if (g_sliding.exchange(a_now) != a_now) {
 				if (a_now) {
-					SKSE::log::info("slide: started on a {:.1f} deg surface -> in-air (gravity on)", SurfaceDeg(a_c));
+					SKSE::log::info("slide: started on a {:.1f} deg surface (havok said {}) -> in-air (gravity on)", SurfaceDeg(a_c),
+						HavokSupport(a_c) == kSliding ? "sliding" : "supported");
 				} else {
 					SKSE::log::info("slide: ended (havok support {}, state {})", HavokSupport(a_c), CurrentState(a_c));
 				}
