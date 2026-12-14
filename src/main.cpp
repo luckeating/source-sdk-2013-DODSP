@@ -1,5 +1,8 @@
-// AshanCore - stage 0: proves the build pipeline. Logs on load and prints to the console
-// once game data has loaded. No game behaviour is changed.
+// AshanCore - stage 1a: read-only movement probe (see MovementProbe.cpp).
+// Logs on load, prints to the console once game data has loaded, and logs the player's
+// character controller once a save is loaded. No game behaviour is changed.
+
+#include "MovementProbe.h"
 
 namespace
 {
@@ -10,6 +13,10 @@ namespace
 			if (auto* console = RE::ConsoleLog::GetSingleton()) {
 				console->Print("AshanCore %s loaded.", std::format("{}", SKSE::GetPluginVersion()).c_str());
 			}
+		}
+
+		if (a_msg && (a_msg->type == SKSE::MessagingInterface::kPostLoadGame || a_msg->type == SKSE::MessagingInterface::kNewGame)) {
+			Ashan::MovementProbe::Start();
 		}
 	}
 }
