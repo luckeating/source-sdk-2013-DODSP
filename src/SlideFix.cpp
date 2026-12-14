@@ -35,6 +35,7 @@ namespace Ashan::SlideFix
 		Handler_t         g_origOnGround{ nullptr };
 		Handler_t         g_origInAir{ nullptr };
 		std::atomic<bool> g_sliding{ false };
+		float             g_groundFriction{ -1.0f };  // Bethesda's proxy dynamic friction, captured once
 
 		std::uintptr_t Base(RE::bhkCharacterController* a_c) { return reinterpret_cast<std::uintptr_t>(a_c); }
 		std::uint32_t& Flags(RE::bhkCharacterController* a_c) { return *reinterpret_cast<std::uint32_t*>(Base(a_c) + 0x218); }
@@ -88,6 +89,32 @@ namespace Ashan::SlideFix
 			}
 		}
 
+		RE::hkpCharacterProxy* GetProxy(RE::bhkCharacterController* a_c)
+		{
+			auto* proxyController = skyrim_cast<RE::bhkCharProxyController*>(a_c);
+			return proxyController ? static_cast<RE::hkpCharacterProxy*>(proxyController->proxy.referencedObject.get()) : nullptr;
+		}
+
+		// Source has no surface friction while airborne/sliding; friction only exists on walkable ground.
+		// Bethesda's proxy friction (1.0) holds a body on anything up to ~45 deg, so a face just past the
+		// limit (46 deg, 0.0.7 lab run) held the player still even with gravity on. Zero it while sliding,
+		// restore it the moment the player is not.
+		void SetSlideFriction(RE::bhkCharacterController* a_c, bool a_sliding)
+		{
+			auto* proxy = GetProxy(a_c);
+			if (!proxy) {
+				return;
+			}
+			if (g_groundFriction < 0.0f) {
+				g_groundFriction = proxy->dynamicFriction;
+				SKSE::log::info("slide fix: ground friction {:.3f} (restored after every slide)", g_groundFriction);
+			}
+			const float want = a_sliding ? 0.0f : g_groundFriction;
+			if (proxy->dynamicFriction != want) {
+				proxy->dynamicFriction = want;
+			}
+		}
+
 		void RunCurrentStateHandler(RE::bhkCharacterController* a_c)
 		{
 			const auto manager = *reinterpret_cast<std::uintptr_t*>(Base(a_c) + 0x1F8);
@@ -109,6 +136,7 @@ namespace Ashan::SlideFix
 				static REL::Relocation<void (*)(RE::bhkCharacterController*)> commitState{ REL::ID(78280) };
 
 				Flags(a_c) &= ~(kSupport | kCanJump);
+				SetSlideFriction(a_c, true);
 				RE::hkVector4 pos;
 				a_c->GetPosition(pos, true);
 				a_c->fallStartHeight = pos.quad.m128_f32[2] * kHavokToGame;
@@ -118,8 +146,11 @@ namespace Ashan::SlideFix
 				RunCurrentStateHandler(a_c);  // in-air handler (through our hook), same frame, as the game does
 				return;
 			}
-			if (a_c && g_sliding.load() && Applies(a_c)) {
-				NoteSliding(false, a_c);
+			if (a_c && Applies(a_c)) {
+				SetSlideFriction(a_c, false);
+				if (g_sliding.load()) {
+					NoteSliding(false, a_c);
+				}
 			}
 			g_origOnGround(a_state, a_c);
 		}
@@ -187,7 +218,11 @@ namespace Ashan::SlideFix
 
 		void InAirHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
-			const bool sliding = a_c && Applies(a_c) && IsSliding(a_c);
+			const bool applies = a_c && Applies(a_c);
+			const bool sliding = applies && IsSliding(a_c);
+			if (applies) {
+				SetSlideFriction(a_c, sliding);
+			}
 			// The in-air handler snaps back to on-ground whenever Support is set; keep it (and jump) clear.
 			if (sliding) {
 				Flags(a_c) &= ~(kSupport | kCanJump);
