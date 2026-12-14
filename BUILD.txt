@@ -1,5 +1,5 @@
-build: Moth Ledger Build #6
-source commit: b33316a7131aaff10b9e74279b8efbd03ef2485e
-run: https://github.com/luckeating/source-sdk-2013-DODSP/actions/runs/49208502980
-adcfe242ae4937dd03f8a161859262a4 *SKSE/Plugins/AshanCore.dll
-018c10974b748b0c3c7e52259718efaa *SKSE/Plugins/AshanCore.pdb
+build: Moth Ledger Build #7
+source commit: 4d3f18e05dc258c5d48dc929c1b85e2b6adce14b
+run: https://github.com/luckeating/source-sdk-2013-DODSP/actions/runs/49212085534
+8a32838eee24430655b82b01b5da5dd2 *SKSE/Plugins/AshanCore.dll
+c9d05e1a590086d9b9c6f6c3e506b05d *SKSE/Plugins/AshanCore.pdb
