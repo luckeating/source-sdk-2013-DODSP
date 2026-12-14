@@ -1,4 +1,5 @@
 #include "MovementProbe.h"
+#include "Settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -7,7 +8,8 @@
 #include <thread>
 #include <vector>
 
-// Read-only probe. Every value here is read; nothing is written to the game.
+// Probe + stage 1 slope fix. The ONLY value written to the game is the player's
+// hkpCharacterProxy::maxSlopeCosine (from [Movement] fMaxSlopeDeg; 90 = vanilla).
 // Findings it is meant to confirm (from the 1.7.104 decompile):
 //   - hkpCharacterProxy::maxSlopeCosine ~ 0 (Skyrim passes maxSlope = pi/2)
 //   - controller hull = 18 points: ring + cap at the top, ring + single tip at the bottom (cone)
@@ -79,6 +81,14 @@ namespace Ashan::MovementProbe
 			default:
 				return "?";
 			}
+		}
+
+		// TCL flips one byte (address library 400334, found in the ToggleCollision console command):
+		// non-zero = collision off. Samples taken in noclip are tagged so they can't pass for real movement.
+		bool NoclipOn()
+		{
+			static REL::Relocation<std::uint8_t*> tcl{ REL::ID(400334) };
+			return *tcl.get() != 0;
 		}
 
 		void Console(const std::string& a_text)
@@ -224,6 +234,36 @@ namespace Ashan::MovementProbe
 			DumpHull(a_player, proxy);
 		}
 
+		// Invariant: the player's proxy slope limit equals the setting. Checked every sample, so a controller
+		// rebuilt by the game (load, cell change, race change) is corrected within half a second, and any
+		// game-side reset shows in the log as a re-apply.
+		void ApplySlopeLimit(RE::PlayerCharacter* a_player, RE::bhkCharacterController* a_controller)
+		{
+			auto* proxy = GetProxy(a_controller);
+			if (!proxy) {
+				return;
+			}
+			const float deg = Settings::GetMovement().maxSlopeDeg;
+			const float wantCos = std::cos(deg * std::numbers::pi_v<float> / 180.0f);
+			if (std::abs(proxy->maxSlopeCosine - wantCos) < 1e-5f) {
+				return;
+			}
+			const float wasDeg = AngleFromCos(proxy->maxSlopeCosine);
+			{
+				auto* cell = a_player->GetParentCell();
+				auto* world = cell ? cell->GetbhkWorld() : nullptr;
+				if (world) {
+					RE::BSWriteLockGuard lock(world->worldLock);
+					proxy->maxSlopeCosine = wantCos;
+				} else {
+					proxy->maxSlopeCosine = wantCos;
+				}
+			}
+			g_lastSlopeCos = wantCos;
+			SKSE::log::info("slope limit applied: {:.2f} deg -> {:.2f} deg (cos {:.4f})", wasDeg, deg, wantCos);
+			Console(std::format("AshanCore: walkable slope limit {:.1f} deg", deg));
+		}
+
 		void Sample()
 		{
 			++g_sampleIndex;
@@ -254,10 +294,7 @@ namespace Ashan::MovementProbe
 				DumpController(player, controller);
 			}
 
-			if (auto* proxy = GetProxy(controller); proxy && proxy->maxSlopeCosine != g_lastSlopeCos) {
-				SKSE::log::info("proxy: maxSlopeCosine changed {:.6f} -> {:.6f} at runtime", g_lastSlopeCos, proxy->maxSlopeCosine);
-				g_lastSlopeCos = proxy->maxSlopeCosine;
-			}
+			ApplySlopeLimit(player, controller);
 
 			const auto  pos = player->GetPosition();
 			const auto  state = static_cast<std::uint32_t>(controller->context.currentState);
@@ -266,9 +303,9 @@ namespace Ashan::MovementProbe
 			const float suppZ = Z(controller->supportNorm);
 
 			// Whole-unit position so standing still doesn't spam; heartbeat every ~10 s.
-			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} fallTime {:.2f}",
+			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} fallTime {:.2f}{}",
 				pos.x, pos.y, pos.z, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
-				Raw32(controller->flags), controller->fallTime);
+				Raw32(controller->flags), controller->fallTime, NoclipOn() ? " NOCLIP(tcl)" : "");
 
 			if (line != g_lastLine || ++g_samplesSinceLog >= 20) {
 				SKSE::log::info("[{:>6}] {}", g_sampleIndex, line);
@@ -284,7 +321,7 @@ namespace Ashan::MovementProbe
 			return;
 		}
 
-		SKSE::log::info("movement probe: sampling the player controller twice a second (read-only)");
+		SKSE::log::info("movement probe: sampling the player controller twice a second; slope limit {:.2f} deg", Settings::GetMovement().maxSlopeDeg);
 
 		std::thread([] {
 			for (;;) {

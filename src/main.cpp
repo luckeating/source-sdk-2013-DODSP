@@ -1,9 +1,10 @@
-// AshanCore - stage 1a: read-only movement probe (see MovementProbe.cpp).
+// AshanCore - stage 1b: movement probe + player slope limit (see MovementProbe.cpp, Settings.cpp).
 // Logs on load, prints to the console once game data has loaded, and logs the player's
 // character controller from the moment game data loads, however the player enters the world
 // (save, new game, or coc from the main menu). No game behaviour is changed.
 
 #include "MovementProbe.h"
+#include "Settings.h"
 
 namespace
 {
@@ -25,6 +26,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse);
 
 	SKSE::log::info("Skyrim runtime {}", REL::Module::get().version());
+	Ashan::Settings::Load();
 
 	if (auto* messaging = SKSE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnSKSEMessage);
