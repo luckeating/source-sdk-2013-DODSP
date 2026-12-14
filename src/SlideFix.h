@@ -1,6 +1,10 @@
 #pragma once
 
-// Stage 1c: slide fix (player only).
+// Stage 1c/1d: the player's state-handler hooks (on-ground, in-air, jumping; vtable slot 8).
+//  - slide fix: a face steeper than the limit is not ground (Source); the player slides under gravity.
+//  - air control: Source AirAccelerate in the air (a jump is a commitment).
+//  - jump height: Source's 21 HU jump at player scale.
+// Original slide-fix notes:
 // Skyrim's on-ground state ignores Havok's "sliding" verdict: it keeps you on the ground (no gravity)
 // while its own Support flag is set, or while a short ray down hits anything - including the steep face
 // you're standing on. This hooks the on-ground and in-air state handlers (vtable slot 8) and, while

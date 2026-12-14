@@ -1,4 +1,6 @@
 #include "MovementProbe.h"
+
+#include "FallDamage.h"
 #include "Settings.h"
 #include "SlideFix.h"
 
@@ -216,6 +218,12 @@ namespace Ashan::MovementProbe
 			SKSE::log::info("controller: zNormal {:.4f} ({:.1f} deg)  gravity {:.3f}  jumpHeight {:.3f}  flags 0x{:08X}",
 				a_controller->zNormal, AngleFromCos(a_controller->zNormal), a_controller->gravity, a_controller->jumpHeight,
 				Raw32(a_controller->flags));
+			// Research pass 4: the ctor (78257) copies the step height from the construction info (+0x50, the
+			// same number that sizes the bottom cone) to +0x30C, and step reach = height x cos47/sin47 to +0x310.
+			SKSE::log::info("step: height {:.1f} u (step test passes below ~1/3 of it without the extra check), reach {:.1f} u",
+				a_controller->unk30C * kHavokToGame, a_controller->unk310 * kHavokToGame);
+			SKSE::log::info("gravity: {:.0f} u/s^2 (world x controller scale {:.3f})", FallDamage::GravityUnits(a_controller),
+				a_controller->gravity);
 
 			auto* proxy = GetProxy(a_controller);
 			if (!proxy) {
@@ -281,9 +289,9 @@ namespace Ashan::MovementProbe
 			const float suppZ = Z(controller->supportNorm);
 
 			// Whole-unit position so standing still doesn't spam; heartbeat every ~10 s.
-			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} fallTime {:.2f}{}",
+			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
 				pos.x, pos.y, pos.z, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
-				Raw32(controller->flags), controller->fallTime, IsNoclipOn() ? " NOCLIP(tcl)" : "");
+				Raw32(controller->flags), controller->supportCount, controller->unk31C ? " all-steep" : "", controller->fallTime, IsNoclipOn() ? " NOCLIP(tcl)" : "");
 
 			if (line != g_lastLine || ++g_samplesSinceLog >= 20) {
 				SKSE::log::info("[{:>6}] {}", g_sampleIndex, line);

@@ -1,5 +1,6 @@
 #include "SlideFix.h"
 
+#include "FallDamage.h"
 #include "MovementProbe.h"
 #include "Settings.h"
 
@@ -15,7 +16,11 @@
 //                          +0x218  flags  (kSupport 1<<8, kCanJump 1<<10)
 //                          +0x21C  wanted state (0xB = none)
 //   ID 78280  commit wanted state (current = wanted, wanted = none)
-//   On-ground handler ID 80106, in-air handler ID 80098 = bhkCharacterState* vtable slot 8.
+//   On-ground handler ID 80106, in-air handler ID 80098, jumping handler ID 80102 = bhkCharacterState* vtable slot 8.
+//   +0x23C jumpHeight (havok units, set by 78262 from fJumpHeightMin x scale [x2 swimming]); the jumping handler
+//          turns it into takeoff speed sqrt(2 g h) once, then switches to in-air.
+//   +0x2A8 supportCount, +0x31C "all support contacts were steep" (byte) - both written by Bethesda's constraint
+//          callback (ID 79130) each step, sorted by OUR limit (zNormal). See "Research pass 4".
 // The on-ground -> in-air sequence below mirrors the game's own (0x1410c8549): fall start height,
 // wanted state 2, commit, then run the new state's handler in the same frame.
 
@@ -36,6 +41,7 @@ namespace Ashan::SlideFix
 
 		Handler_t         g_origOnGround{ nullptr };
 		Handler_t         g_origInAir{ nullptr };
+		Handler_t         g_origJumping{ nullptr };
 		std::atomic<bool> g_sliding{ false };
 		float             g_groundFriction{ -1.0f };  // Bethesda's proxy dynamic friction, captured once
 		float             g_stallTime{ 0.0f };        // seconds spent sliding without moving
@@ -53,28 +59,29 @@ namespace Ashan::SlideFix
 			return std::acos(z) * 180.0f / std::numbers::pi_v<float>;
 		}
 
-		bool IsPlayerController(RE::bhkCharacterController* a_c)
+		// Everything here acts on the player on foot only: not in noclip, not on a horse (the mount's controller).
+		bool PlayerOnFoot(RE::bhkCharacterController* a_c)
 		{
+			if (!a_c || IsNoclipOn()) {
+				return false;
+			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			return player && player->GetCharController() == a_c;
+			return player && player->GetCharController() == a_c && !player->IsOnMount();
 		}
 
-		// The fix only ever acts on the player, with the fix enabled and a real slope limit, outside noclip.
+		// The slide fix acts with the fix enabled and a real slope limit.
 		bool Applies(RE::bhkCharacterController* a_c)
 		{
 			const auto& s = Settings::GetMovement();
-			if (!s.slideFix || s.maxSlopeDeg >= 90.0f || IsNoclipOn()) {
-				return false;
-			}
-			return IsPlayerController(a_c);
+			return s.slideFix && s.maxSlopeDeg < 90.0f && PlayerOnFoot(a_c);
 		}
 
-		// Owner of "is there walkable ground under you": Bethesda's own constraint callback (ID 79130),
-		// which since 0.1.0 sorts every contact by OUR limit (controller zNormal) and counts the walkable
-		// ones each step (supportCount). Replaces 0.0.7-0.1.0's separate angle maths, which disagreed with
-		// it on stair edges (cone wall 65 deg -> 33 ms slide flickers, 0.1.0 lab run).
-		//   sliding (contact)  = touching something (Havok support != none), no walkable contact,
-		//                        and not a contact Bethesda flattened into a step.
+		// Invariant: "only steep ground under you" has ONE owner - Bethesda's own constraint callback (ID 79130).
+		// Each step it sorts every contact by OUR limit (controller zNormal), runs its step test on the steep
+		// ones, and at the end writes controller+0x31C = (every support contact was steep and not a step).
+		// Its own jump-landing code reads the same byte. supportCount is NOT a walkable count (steep non-step
+		// contacts are counted too - the 0.1.1 regression), so it only says "touching something".
+		//   sliding (contact)  = Havok touching something, support contacts > 0, all of them steep, no step.
 		//   sliding (hover)    = on-ground, nothing touching, but Bethesda's ground ray hit a face steeper than
 		//                        the limit (kAllowJumpNoContact) - checked after the game's handler ran its ray.
 		bool IsSliding(RE::bhkCharacterController* a_c)
@@ -85,7 +92,7 @@ namespace Ashan::SlideFix
 			if (HavokSupport(a_c) == 0) {
 				return false;
 			}
-			return a_c->supportCount <= 0;
+			return a_c->supportCount > 0 && a_c->unk31C;
 		}
 
 		bool IsHoveringOverSteep(RE::bhkCharacterController* a_c)
@@ -98,8 +105,8 @@ namespace Ashan::SlideFix
 		{
 			if (g_sliding.exchange(a_now) != a_now) {
 				if (a_now) {
-					SKSE::log::info("slide: started ({}) on a {:.1f} deg surface, walkable contacts {} -> in-air (gravity on)", a_why,
-						SurfaceDeg(a_c), a_c->supportCount);
+					SKSE::log::info("slide: started ({}) on a {:.1f} deg surface, support contacts {} all steep -> in-air (gravity on)",
+						a_why, SurfaceDeg(a_c), a_c->supportCount);
 				} else {
 					SKSE::log::info("slide: ended (havok support {}, state {})", HavokSupport(a_c), CurrentState(a_c));
 				}
@@ -162,7 +169,8 @@ namespace Ashan::SlideFix
 
 		void OnGroundHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
-			if (a_c && IsPlayerController(a_c)) {
+			const bool player = PlayerOnFoot(a_c);
+			if (player) {
 				EnforceLimits(a_c);
 			}
 			if (a_c && Applies(a_c) && IsSliding(a_c)) {
@@ -182,16 +190,20 @@ namespace Ashan::SlideFix
 			// player Havok says is touching nothing. Hand over to in-air; the in-air handler runs next step.
 			if (a_c && Applies(a_c) && IsHoveringOverSteep(a_c)) {
 				SwitchToInAir(a_c, "hover");
+				return;
+			}
+			// Really on the ground this step (both steep cases above leave the player falling): landing check.
+			if (player) {
+				FallDamage::NoteOnGround(a_c);
 			}
 		}
 
-		// Source rules for an airborne player on a face steeper than the limit (gamemovement.cpp):
-		//  1. AirAccelerate: input may only add speed up to a tiny wish cap (30 HU/s), so holding a
-		//     direction can't out-push gravity.
-		//  2. Clip: whatever horizontal velocity still points INTO the face is removed, so pushing into
-		//     the slope gains nothing; sliding down and strafing along the face are kept.
-		// Vertical velocity (the game's gravity) is left alone; Havok then slides the player down the face.
-		void ApplySourceSlideRules(RE::bhkCharacterController* a_c)
+		// Source AirAccelerate (gamemovement.cpp), the single owner of the player's horizontal velocity in the
+		// air: the game's in-air handler has just written what the stick asks for (full run speed, vanilla) into
+		// outVelocity; that becomes the WISH. The player keeps the velocity they actually have and input may only
+		// add speed up to a tiny cap (30 HU/s = 53 u/s) - a jump is a commitment, as in Source / Dark Messiah.
+		// Vertical velocity (the game's gravity / jump) is left alone.
+		void AirAccelerate(RE::bhkCharacterController* a_c)
 		{
 			const auto& s = Settings::GetMovement();
 			float       dt = a_c->stepInfo.deltaTime;
@@ -211,15 +223,29 @@ namespace Ashan::SlideFix
 			if (wishSpeed > 1e-4f) {
 				const float dirX = wishX / wishSpeed;
 				const float dirY = wishY / wishSpeed;
-				const float cap = s.slideAirWishCap / kHavokToGame;
+				const float cap = s.airWishCap / kHavokToGame;
 				const float wishSpd = (std::min)(wishSpeed, cap);
 				const float addSpeed = wishSpd - (vx * dirX + vy * dirY);
 				if (addSpeed > 0.0f) {
-					const float accel = (std::min)(s.slideAirAccel * wishSpeed * dt, addSpeed);
+					const float accel = (std::min)(s.airAccel * wishSpeed * dt, addSpeed);
 					vx += accel * dirX;
 					vy += accel * dirY;
 				}
 			}
+			out.quad.m128_f32[0] = vx;
+			out.quad.m128_f32[1] = vy;
+		}
+
+		// Extra Source rules while on a face steeper than the limit (runs after AirAccelerate):
+		//  Clip: whatever horizontal velocity still points INTO the face is removed, so pushing into the slope
+		//  gains nothing; sliding down and strafing along the face are kept. No surfing: speed across the face
+		//  is capped at the air cap. Havok then slides the player down the face.
+		void SlideClip(RE::bhkCharacterController* a_c)
+		{
+			const auto& s = Settings::GetMovement();
+			auto&       out = a_c->outVelocity;
+			float       vx = out.quad.m128_f32[0];
+			float       vy = out.quad.m128_f32[1];
 
 			const auto& n = a_c->surfaceInfo.surfaceNormal.quad.m128_f32;
 			const float nLen = std::sqrt(n[0] * n[0] + n[1] * n[1]);
@@ -236,7 +262,7 @@ namespace Ashan::SlideFix
 				const float tx = -ny;
 				const float ty = nx;
 				const float across = vx * tx + vy * ty;
-				const float cap = s.slideAirWishCap / kHavokToGame;
+				const float cap = s.airWishCap / kHavokToGame;
 				if (std::abs(across) > cap) {
 					const float excess = across - std::copysign(cap, across);
 					vx -= excess * tx;
@@ -248,8 +274,9 @@ namespace Ashan::SlideFix
 			out.quad.m128_f32[1] = vy;
 		}
 
-		// A slide is not a fall: keep the fall start at the current height while sliding, so only a real
-		// drop after leaving the face counts toward fall damage.
+		// A slide is not a fall: keep the game's fall start at the current height while sliding. With Source
+		// fall damage on, damage comes from impact speed (FallDamage) and this only keeps the game's own
+		// fall-height users (landing animations, NPC-style checks) from seeing a slide as a long drop.
 		void KeepFallStart(RE::bhkCharacterController* a_c)
 		{
 			RE::hkVector4 pos;
@@ -304,8 +331,10 @@ namespace Ashan::SlideFix
 
 		void InAirHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
-			if (a_c && IsPlayerController(a_c)) {
+			const bool player = PlayerOnFoot(a_c);
+			if (player) {
 				EnforceLimits(a_c);
+				FallDamage::NoteInAir(a_c);  // velocity before this step: the speed we are falling at
 			}
 			const bool applies = a_c && Applies(a_c);
 			const bool sliding = applies && IsSliding(a_c);
@@ -317,13 +346,43 @@ namespace Ashan::SlideFix
 				Flags(a_c) &= ~(kSupport | kCanJump);
 			}
 			g_origInAir(a_state, a_c);
+			if (player && (sliding || Settings::GetMovement().airControl)) {
+				AirAccelerate(a_c);
+			}
 			if (sliding) {
-				ApplySourceSlideRules(a_c);
+				SlideClip(a_c);
 				KeepFallStart(a_c);
 			}
 			if (applies) {
 				WatchForStall(a_c, sliding);
 			}
+		}
+
+		// Jump height owner for the player: the jumping handler is the one place the game turns jumpHeight into
+		// takeoff speed (every jump path - 37257, 37888, 0x7cf218 - only sets jumpHeight and asks for this state).
+		// Source: 21 HU = 37.3 u at player scale. Skyrim's own multipliers (actor scale, x2 swimming) are kept by
+		// scaling, not replacing: height x (ours / fJumpHeightMin). Restored after, so nothing compounds.
+		void JumpingHook(void* a_state, RE::bhkCharacterController* a_c)
+		{
+			const float want = Settings::GetMovement().jumpHeight;
+			const auto  wanted = a_c ? WantState(a_c) : 0u;
+			const bool  jumpsNow = a_c && wanted != 0 && wanted != 3;  // the handler's own early-out (80102)
+			if (!(want > 0.0f) || !jumpsNow || !PlayerOnFoot(a_c)) {
+				g_origJumping(a_state, a_c);
+				return;
+			}
+			static RE::Setting* gmst = RE::GameSettingCollection::GetSingleton()->GetSetting("fJumpHeightMin");
+			const float vanilla = gmst ? gmst->GetFloat() : 0.0f;
+			if (!(vanilla > 0.0f)) {
+				g_origJumping(a_state, a_c);
+				return;
+			}
+			const float saved = a_c->jumpHeight;
+			a_c->jumpHeight = saved * (want / vanilla);
+			SKSE::log::info("jump: {:.1f} u high (vanilla {:.1f}), gravity {:.0f} u/s^2", a_c->jumpHeight * kHavokToGame,
+				saved * kHavokToGame, FallDamage::GravityUnits(a_c));
+			g_origJumping(a_state, a_c);
+			a_c->jumpHeight = saved;
 		}
 	}
 
@@ -363,10 +422,14 @@ namespace Ashan::SlideFix
 	{
 		REL::Relocation<std::uintptr_t> onGround{ RE::VTABLE_bhkCharacterStateOnGround[0] };
 		REL::Relocation<std::uintptr_t> inAir{ RE::VTABLE_bhkCharacterStateInAir[0] };
+		REL::Relocation<std::uintptr_t> jumping{ RE::VTABLE_bhkCharacterStateJumping[0] };
 		g_origOnGround = reinterpret_cast<Handler_t>(onGround.write_vfunc(kHandlerSlot, OnGroundHook));
 		g_origInAir = reinterpret_cast<Handler_t>(inAir.write_vfunc(kHandlerSlot, InAirHook));
-		SKSE::log::info("slide fix: hooked on-ground handler {:p} and in-air handler {:p} ({})",
-			reinterpret_cast<void*>(g_origOnGround), reinterpret_cast<void*>(g_origInAir),
-			Settings::GetMovement().slideFix ? "enabled" : "disabled in ini");
+		g_origJumping = reinterpret_cast<Handler_t>(jumping.write_vfunc(kHandlerSlot, JumpingHook));
+		const auto& s = Settings::GetMovement();
+		SKSE::log::info("state hooks: on-ground {:p}, in-air {:p}, jumping {:p}; slide fix {}, air control {}, jump height {}",
+			reinterpret_cast<void*>(g_origOnGround), reinterpret_cast<void*>(g_origInAir), reinterpret_cast<void*>(g_origJumping),
+			s.slideFix ? "on" : "off", s.airControl ? "Source (jump commitment)" : "vanilla outside slides",
+			s.jumpHeight > 0.0f ? std::format("{:.1f} u (Source)", s.jumpHeight) : std::string("vanilla"));
 	}
 }
