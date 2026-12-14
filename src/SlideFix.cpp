@@ -223,13 +223,12 @@ namespace Ashan::SlideFix
 				wx /= wLen;
 				wy /= wLen;
 				wishSpeed = WishSpeedFor(player, mode) / kHavokToGame;
-				const auto& f = a_c->forwardVec.quad.m128_f32;
-				const float fLen = std::sqrt(f[0] * f[0] + f[1] * f[1]);
-				if (fLen > 1e-4f) {
-					const float d = (wx * f[0] + wy * f[1]) / fLen;  // 1 forward, -1 straight back
-					if (d < 0.0f) {
-						wishSpeed *= 1.0f - (1.0f - s.backSpeedMult) * -d;  // sv_backspeed
-					}
+				// Facing from the player's heading (Skyrim yaw: 0 = +Y, clockwise). 0.1.4 used controller forwardVec,
+				// which points the other way, so every direction got the backwards multiplier (run read 107 = 178 x 0.6).
+				const float yaw = player->GetAngleZ();
+				const float d = wx * std::sin(yaw) + wy * std::cos(yaw);  // 1 forward, -1 straight back
+				if (d < 0.0f) {
+					wishSpeed *= 1.0f - (1.0f - s.backSpeedMult) * -d;  // sv_backspeed
 				}
 			}
 			static int s_lastMode = -1;
@@ -262,11 +261,14 @@ namespace Ashan::SlideFix
 				}
 			}
 
-			// Back onto the ground plane (horizontal speed kept, as Source moves along the ground).
+			// Back onto the ground plane (horizontal speed kept, as Source moves along the ground) - but only when
+			// something is really underneath. With no contact the game leaves supportNorm at (0,0,1); 0.1.4 projected
+			// onto that anyway, zeroing the handler's gravity, so the player hovered (spawned 18 u up, never touched
+			// down, no contact = no jump). Invariant: vertical velocity is the game's unless we stand on a contact.
 			out[0] = vx + surf[0];
 			out[1] = vy + surf[1];
 			const auto& n = a_c->supportNorm.quad.m128_f32;
-			if (n[2] > 0.3f) {
+			if (a_c->supportCount > 0 && HavokSupport(a_c) != 0 && n[2] > 0.3f) {
 				out[2] = surf[2] - (n[0] * vx + n[1] * vy) / n[2];
 			}
 		}
