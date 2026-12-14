@@ -43,7 +43,9 @@ namespace Ashan::Settings
 				}
 				const auto key = Trim(line.substr(0, eq));
 				const auto value = Trim(line.substr(eq + 1));
-				if (section == "Movement" && key == "fMaxSlopeDeg") {
+				if (section == "Movement" && key == "bSlideFix") {
+					g_movement.slideFix = value == "1" || value == "true" || value == "True";
+				} else if (section == "Movement" && key == "fMaxSlopeDeg") {
 					try {
 						g_movement.maxSlopeDeg = std::stof(value);
 					} catch (...) {
@@ -56,6 +58,7 @@ namespace Ashan::Settings
 		g_movement.maxSlopeDeg = (std::clamp)(g_movement.maxSlopeDeg, 1.0f, 90.0f);
 		SKSE::log::info("settings: [Movement] fMaxSlopeDeg = {:.2f}{}", g_movement.maxSlopeDeg,
 			g_movement.maxSlopeDeg >= 90.0f ? " (vanilla, slope fix off)" : "");
+		SKSE::log::info("settings: [Movement] bSlideFix = {}", g_movement.slideFix ? 1 : 0);
 	}
 
 	const Movement& GetMovement() { return g_movement; }

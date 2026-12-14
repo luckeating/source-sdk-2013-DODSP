@@ -8,3 +8,9 @@ namespace Ashan::MovementProbe
 	// Starts the sampler once; safe to call on every game load.
 	void Start();
 }
+
+namespace Ashan
+{
+	// True while TCL (noclip) is on. Address library 400334, from the ToggleCollision console command.
+	bool IsNoclipOn();
+}

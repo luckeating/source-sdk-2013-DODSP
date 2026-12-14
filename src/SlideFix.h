@@ -1,0 +1,12 @@
+#pragma once
+
+// Stage 1c: slide fix (player only).
+// Skyrim's on-ground state ignores Havok's "sliding" verdict: it keeps you on the ground (no gravity)
+// while its own Support flag is set, or while a short ray down hits anything - including the steep face
+// you're standing on. This hooks the on-ground and in-air state handlers (vtable slot 8) and, while
+// Havok says the player is sliding, clears Support/CanJump and switches to in-air the way the game does,
+// so the game's own gravity carries the player down the slope.
+namespace Ashan::SlideFix
+{
+	void Install();
+}

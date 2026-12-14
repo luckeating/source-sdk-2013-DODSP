@@ -14,6 +14,15 @@
 //   - hkpCharacterProxy::maxSlopeCosine ~ 0 (Skyrim passes maxSlope = pi/2)
 //   - controller hull = 18 points: ring + cap at the top, ring + single tip at the bottom (cone)
 
+namespace Ashan
+{
+	bool IsNoclipOn()
+	{
+		static REL::Relocation<std::uint8_t*> tcl{ REL::ID(400334) };
+		return *tcl.get() != 0;
+	}
+}
+
 namespace Ashan::MovementProbe
 {
 	namespace
@@ -85,11 +94,6 @@ namespace Ashan::MovementProbe
 
 		// TCL flips one byte (address library 400334, found in the ToggleCollision console command):
 		// non-zero = collision off. Samples taken in noclip are tagged so they can't pass for real movement.
-		bool NoclipOn()
-		{
-			static REL::Relocation<std::uint8_t*> tcl{ REL::ID(400334) };
-			return *tcl.get() != 0;
-		}
 
 		void Console(const std::string& a_text)
 		{
@@ -305,7 +309,7 @@ namespace Ashan::MovementProbe
 			// Whole-unit position so standing still doesn't spam; heartbeat every ~10 s.
 			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}) state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} fallTime {:.2f}{}",
 				pos.x, pos.y, pos.z, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
-				Raw32(controller->flags), controller->fallTime, NoclipOn() ? " NOCLIP(tcl)" : "");
+				Raw32(controller->flags), controller->fallTime, IsNoclipOn() ? " NOCLIP(tcl)" : "");
 
 			if (line != g_lastLine || ++g_samplesSinceLog >= 20) {
 				SKSE::log::info("[{:>6}] {}", g_sampleIndex, line);
