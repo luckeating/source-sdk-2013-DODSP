@@ -9,4 +9,8 @@
 namespace Ashan::SlideFix
 {
 	void Install();
+
+	// The single owner of the player's slope numbers: Bethesda's walkable threshold (controller zNormal),
+	// Havok's proxy slope limit and contact refresh. Cheap; called every physics step and by the probe.
+	void EnforceLimits(RE::bhkCharacterController* a_controller);
 }

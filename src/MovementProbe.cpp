@@ -1,5 +1,6 @@
 #include "MovementProbe.h"
 #include "Settings.h"
+#include "SlideFix.h"
 
 #include <algorithm>
 #include <atomic>
@@ -241,41 +242,6 @@ namespace Ashan::MovementProbe
 		// Invariant: the player's proxy slope limit equals the setting. Checked every sample, so a controller
 		// rebuilt by the game (load, cell change, race change) is corrected within half a second, and any
 		// game-side reset shows in the log as a re-apply.
-		void ApplySlopeLimit(RE::PlayerCharacter* a_player, RE::bhkCharacterController* a_controller)
-		{
-			auto* proxy = GetProxy(a_controller);
-			if (!proxy) {
-				return;
-			}
-			// Contact refresh: Havok's own option to re-query the touching surfaces on every support check,
-			// so a player who lands and stops dead can't be held by a stale landing contact (0.0.8 lab run).
-			const bool wantRefresh = Settings::GetMovement().refreshContacts;
-			if (proxy->refreshManifoldInCheckSupport != wantRefresh) {
-				proxy->refreshManifoldInCheckSupport = wantRefresh;
-				SKSE::log::info("contact refresh on every support check: {}", wantRefresh ? "on" : "off");
-			}
-
-			const float deg = Settings::GetMovement().maxSlopeDeg;
-			const float wantCos = std::cos(deg * std::numbers::pi_v<float> / 180.0f);
-			if (std::abs(proxy->maxSlopeCosine - wantCos) < 1e-5f) {
-				return;
-			}
-			const float wasDeg = AngleFromCos(proxy->maxSlopeCosine);
-			{
-				auto* cell = a_player->GetParentCell();
-				auto* world = cell ? cell->GetbhkWorld() : nullptr;
-				if (world) {
-					RE::BSWriteLockGuard lock(world->worldLock);
-					proxy->maxSlopeCosine = wantCos;
-				} else {
-					proxy->maxSlopeCosine = wantCos;
-				}
-			}
-			g_lastSlopeCos = wantCos;
-			SKSE::log::info("slope limit applied: {:.2f} deg -> {:.2f} deg (cos {:.4f})", wasDeg, deg, wantCos);
-			Console(std::format("AshanCore: walkable slope limit {:.1f} deg", deg));
-		}
-
 		void Sample()
 		{
 			++g_sampleIndex;
@@ -306,7 +272,7 @@ namespace Ashan::MovementProbe
 				DumpController(player, controller);
 			}
 
-			ApplySlopeLimit(player, controller);
+			SlideFix::EnforceLimits(controller);
 
 			const auto  pos = player->GetPosition();
 			const auto  state = static_cast<std::uint32_t>(controller->context.currentState);

@@ -27,6 +27,7 @@ namespace Ashan::SlideFix
 
 		constexpr std::uint32_t kSupport = 1u << 8;
 		constexpr std::uint32_t kCanJump = 1u << 10;
+		constexpr std::uint32_t kTryStep = 1u << 2;
 		constexpr std::uint32_t kStateInAir = 2;
 		constexpr std::uint32_t kSliding = 1;
 		constexpr float         kHavokToGame = 69.99124f;
@@ -51,6 +52,12 @@ namespace Ashan::SlideFix
 			return std::acos(z) * 180.0f / std::numbers::pi_v<float>;
 		}
 
+		bool IsPlayerController(RE::bhkCharacterController* a_c)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			return player && player->GetCharController() == a_c;
+		}
+
 		// The fix only ever acts on the player, with the fix enabled and a real slope limit, outside noclip.
 		bool Applies(RE::bhkCharacterController* a_c)
 		{
@@ -58,8 +65,7 @@ namespace Ashan::SlideFix
 			if (!s.slideFix || s.maxSlopeDeg >= 90.0f || IsNoclipOn()) {
 				return false;
 			}
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			return player && player->GetCharController() == a_c;
+			return IsPlayerController(a_c);
 		}
 
 		// One owner for "too steep to stand on": the surface angle, Source's rule (ground normal z >= limit).
@@ -67,6 +73,11 @@ namespace Ashan::SlideFix
 		// standing still (0.0.6 lab run, 46 deg ramp), so it is only trusted for "nothing under you".
 		bool IsSliding(RE::bhkCharacterController* a_c)
 		{
+			// Bethesda's step-up marks a riser contact it has flattened into a step; that is a stair,
+			// not a slope, even though the raw contact (the cone's 65 deg wall) reads steep.
+			if (Flags(a_c) & kTryStep) {
+				return false;
+			}
 			const auto support = HavokSupport(a_c);
 			if (support == 0) {
 				return false;  // unsupported: ordinary free fall, the game handles it
@@ -134,6 +145,9 @@ namespace Ashan::SlideFix
 
 		void OnGroundHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
+			if (a_c && IsPlayerController(a_c)) {
+				EnforceLimits(a_c);
+			}
 			if (a_c && Applies(a_c) && IsSliding(a_c)) {
 				static REL::Relocation<void (*)(RE::bhkCharacterController*)> commitState{ REL::ID(78280) };
 
@@ -203,6 +217,17 @@ namespace Ashan::SlideFix
 					vx -= into * nx;
 					vy -= into * ny;
 				}
+				// No surfing (design decision): speed ACROSS the face is capped at the air-control cap, so
+				// strafing (A/D) can't build momentum; speed down the face comes from gravity alone.
+				const float tx = -ny;
+				const float ty = nx;
+				const float across = vx * tx + vy * ty;
+				const float cap = s.slideAirWishCap / kHavokToGame;
+				if (std::abs(across) > cap) {
+					const float excess = across - std::copysign(cap, across);
+					vx -= excess * tx;
+					vy -= excess * ty;
+				}
 			}
 
 			out.quad.m128_f32[0] = vx;
@@ -265,6 +290,9 @@ namespace Ashan::SlideFix
 
 		void InAirHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
+			if (a_c && IsPlayerController(a_c)) {
+				EnforceLimits(a_c);
+			}
 			const bool applies = a_c && Applies(a_c);
 			const bool sliding = applies && IsSliding(a_c);
 			if (applies) {
@@ -281,6 +309,38 @@ namespace Ashan::SlideFix
 			}
 			if (applies) {
 				WatchForStall(a_c, sliding);
+			}
+		}
+	}
+
+	void EnforceLimits(RE::bhkCharacterController* a_c)
+	{
+		if (!a_c) {
+			return;
+		}
+		const auto& s = Settings::GetMovement();
+		constexpr float deg2rad = std::numbers::pi_v<float> / 180.0f;
+
+		// Bethesda's walkable threshold: vanilla 47 deg (cos 0.682). Only replaced when a limit is set.
+		if (s.maxSlopeDeg < 90.0f) {
+			const float want = std::cos(s.maxSlopeDeg * deg2rad);
+			if (std::abs(a_c->zNormal - want) > 1e-5f) {
+				SKSE::log::info("walkable threshold: {:.2f} deg -> {:.2f} deg (controller zNormal {:.4f} -> {:.4f})",
+					std::acos(std::clamp(a_c->zNormal, -1.0f, 1.0f)) / deg2rad, s.maxSlopeDeg, a_c->zNormal, want);
+				a_c->zNormal = want;
+			}
+		}
+
+		if (auto* proxy = GetProxy(a_c)) {
+			const float wantHavok = std::cos(s.havokMaxSlopeDeg * deg2rad);
+			if (std::abs(proxy->maxSlopeCosine - wantHavok) > 1e-5f) {
+				SKSE::log::info("havok slope limit: {:.2f} deg -> {:.2f} deg",
+					std::acos(std::clamp(proxy->maxSlopeCosine, -1.0f, 1.0f)) / deg2rad, s.havokMaxSlopeDeg);
+				proxy->maxSlopeCosine = wantHavok;
+			}
+			if (proxy->refreshManifoldInCheckSupport != s.refreshContacts) {
+				proxy->refreshManifoldInCheckSupport = s.refreshContacts;
+				SKSE::log::info("contact refresh on every support check: {}", s.refreshContacts ? "on" : "off");
 			}
 		}
 	}
