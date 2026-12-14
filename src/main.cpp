@@ -1,10 +1,11 @@
 // AshanCore - stage 1e: Source/Dark Messiah movement for the player: slope limit + slides, air control, jump, gravity,
 // ground friction/acceleration and DM speeds (SlideFix = state-handler hooks), fall damage (FallDamage), flat-bottom
-// hull (Hull), and the movement probe (MovementProbe).
+// hull and crouch hull (Hull), crouch camera (CrouchCam), and the movement probe (MovementProbe).
 // Logs on load, prints to the console once game data has loaded, and logs the player's
 // character controller from the moment game data loads, however the player enters the world
 // (save, new game, or coc from the main menu).
 
+#include "CrouchCam.h"
 #include "FallDamage.h"
 #include "Hull.h"
 #include "MovementProbe.h"
@@ -36,6 +37,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	Ashan::SlideFix::Install();
 	Ashan::FallDamage::Install();
 	Ashan::Hull::Install();
+	Ashan::CrouchCam::Install();
 
 	if (auto* messaging = SKSE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnSKSEMessage);

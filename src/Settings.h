@@ -53,6 +53,13 @@ namespace Ashan::Settings
 		// Crouch hull on/off (0.1.12). Off = the hull never changes (kill switch if the in-place swap misbehaves).
 		bool crouchHull{ true };
 
+		// Crouch camera (0.1.14): while the crouch hull is in use, lower the whole 1st-person view (camera + arms)
+		// so the eye sits this high above the feet (DM duck eye 28 HU = 50; Skyrim's sneak animation alone gives 86,
+		// which is above the 64 u hull). Eased in and out over fCrouchCamTime seconds (Source duck view: 0.4).
+		bool  crouchCamera{ true };
+		float crouchEyeHeight{ 50.0f };
+		float crouchCamTime{ 0.4f };
+
 		// Source gravity for the player, game units/s^2, the same rising and falling (sv_gravity 600 HU = 1067).
 		// Vanilla: 687 rising, 927 falling (fInAirFallingCharGravityMult 1.35). Jump height is kept by scaling
 		// the takeoff speed to this gravity.

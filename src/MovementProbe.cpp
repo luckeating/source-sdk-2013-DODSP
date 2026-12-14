@@ -1,5 +1,8 @@
 #include "MovementProbe.h"
 
+#include "CrouchCam.h"
+#include "Hull.h"
+
 #include "FallDamage.h"
 #include "Settings.h"
 #include "SlideFix.h"
@@ -319,13 +322,15 @@ namespace Ashan::MovementProbe
 			if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot && cam->IsInFirstPerson()) {
 				const auto* st = player->AsActorState();
 				eye = std::format(" eye {:.0f}{}", cam->cameraRoot->world.translate.z - pos.z, st && st->IsSneaking() ? " SNEAK" : "");
-				// Crouch-camera probe (0.1.13): where is the 1st-person skeleton root, and who places it? If its LOCAL
-				// x/y track the player position, the game re-places it every frame; if they stay near 0, a parent does.
-				if (auto* fp = player->GetInfoRuntimeData().firstPerson3D.get()) {
-					const auto& l = fp->local.translate;
-					const auto* par = fp->parent;
-					eye += std::format(" | 1P root local ({:.0f},{:.0f},{:.0f}) world z {:+.0f} parent {} (world z {:+.0f})", l.x, l.y, l.z,
-						fp->world.translate.z - pos.z, par ? par->name.c_str() : "none", par ? par->world.translate.z - pos.z : 0.0f);
+				// Crouch camera (0.1.14): eye above = what the camera uses; anim = the animation's own eye; offset = how far
+				// we lowered the 1st-person skeleton; root = skeleton root vs the feet (should read -offset).
+				const float off = CrouchCam::GetOffset();
+				if (off > 0.05f || Hull::IsCrouched()) {
+					eye += std::format(" (anim {:.0f}, cam offset {:.1f}, sneak eye {:.0f}", CrouchCam::GetAnimEye(), off, CrouchCam::GetSneakEye());
+					if (auto* fp = player->GetInfoRuntimeData().firstPerson3D.get()) {
+						eye += std::format(", 1P root {:+.1f}", fp->world.translate.z - pos.z);
+					}
+					eye += ")";
 				}
 			}
 			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}){} speed {:.0f} u/s state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
