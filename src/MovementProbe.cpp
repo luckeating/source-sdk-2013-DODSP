@@ -247,6 +247,14 @@ namespace Ashan::MovementProbe
 			if (!proxy) {
 				return;
 			}
+			// Contact refresh: Havok's own option to re-query the touching surfaces on every support check,
+			// so a player who lands and stops dead can't be held by a stale landing contact (0.0.8 lab run).
+			const bool wantRefresh = Settings::GetMovement().refreshContacts;
+			if (proxy->refreshManifoldInCheckSupport != wantRefresh) {
+				proxy->refreshManifoldInCheckSupport = wantRefresh;
+				SKSE::log::info("contact refresh on every support check: {}", wantRefresh ? "on" : "off");
+			}
+
 			const float deg = Settings::GetMovement().maxSlopeDeg;
 			const float wantCos = std::cos(deg * std::numbers::pi_v<float> / 180.0f);
 			if (std::abs(proxy->maxSlopeCosine - wantCos) < 1e-5f) {

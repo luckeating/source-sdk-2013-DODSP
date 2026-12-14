@@ -36,6 +36,8 @@ namespace Ashan::SlideFix
 		Handler_t         g_origInAir{ nullptr };
 		std::atomic<bool> g_sliding{ false };
 		float             g_groundFriction{ -1.0f };  // Bethesda's proxy dynamic friction, captured once
+		float             g_stallTime{ 0.0f };        // seconds spent sliding without moving
+		float             g_nextStallLog{ 0.0f };
 
 		std::uintptr_t Base(RE::bhkCharacterController* a_c) { return reinterpret_cast<std::uintptr_t>(a_c); }
 		std::uint32_t& Flags(RE::bhkCharacterController* a_c) { return *reinterpret_cast<std::uint32_t*>(Base(a_c) + 0x218); }
@@ -216,6 +218,51 @@ namespace Ashan::SlideFix
 			a_c->fallStartHeight = pos.quad.m128_f32[2] * kHavokToGame;
 		}
 
+		// Diagnostics: a player who should be sliding but isn't moving. Logs what Havok is holding (every
+		// cached contact) and the velocity the game asked for vs what the character actually does.
+		void WatchForStall(RE::bhkCharacterController* a_c, bool a_sliding)
+		{
+			float dt = a_c->stepInfo.deltaTime;
+			if (!(dt > 0.0f && dt < 0.1f)) {
+				dt = 1.0f / 60.0f;
+			}
+			RE::hkVector4 v;
+			a_c->GetLinearVelocityImpl(v);
+			const auto& q = v.quad.m128_f32;
+			const float speed = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) * kHavokToGame;
+			if (!a_sliding || speed > 3.0f) {
+				if (g_stallTime > 0.25f) {
+					SKSE::log::info("stall: ended after {:.2f} s (speed {:.1f} u/s)", g_stallTime, speed);
+				}
+				g_stallTime = 0.0f;
+				g_nextStallLog = 0.0f;
+				return;
+			}
+			g_stallTime += dt;
+			if (g_stallTime < 0.25f || g_stallTime < g_nextStallLog) {
+				return;
+			}
+			g_nextStallLog = g_stallTime + 1.0f;
+
+			const auto& o = a_c->outVelocity.quad.m128_f32;
+			SKSE::log::info("stall: {:.2f} s sliding without moving. asked ({:+.1f},{:+.1f},{:+.1f}) got ({:+.1f},{:+.1f},{:+.1f}) u/s, havok support {}, surface {:.1f} deg, flags 0x{:08X}",
+				g_stallTime, o[0] * kHavokToGame, o[1] * kHavokToGame, o[2] * kHavokToGame, q[0] * kHavokToGame, q[1] * kHavokToGame,
+				q[2] * kHavokToGame, HavokSupport(a_c), SurfaceDeg(a_c), Flags(a_c));
+			if (auto* proxy = GetProxy(a_c)) {
+				const auto count = proxy->manifold.size();
+				SKSE::log::info("stall: {} cached contacts, friction {:.2f}, refresh {}", count, proxy->dynamicFriction,
+					proxy->refreshManifoldInCheckSupport ? "on" : "off");
+				for (std::int32_t i = 0; i < count && i < 12; ++i) {
+					const auto& cp = proxy->manifold[i].contact;
+					const auto& n = cp.separatingNormal.quad.m128_f32;
+					const auto& p = cp.position.quad.m128_f32;
+					const float ang = std::acos(std::clamp(n[2], -1.0f, 1.0f)) * 180.0f / std::numbers::pi_v<float>;
+					SKSE::log::info("stall:   #{} normal ({:+.3f},{:+.3f},{:+.3f}) = {:.1f} deg, distance {:+.2f} u, at ({:.0f},{:.0f},{:.0f})",
+						i, n[0], n[1], n[2], ang, n[3] * kHavokToGame, p[0] * kHavokToGame, p[1] * kHavokToGame, p[2] * kHavokToGame);
+				}
+			}
+		}
+
 		void InAirHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
 			const bool applies = a_c && Applies(a_c);
@@ -231,6 +278,9 @@ namespace Ashan::SlideFix
 			if (sliding) {
 				ApplySourceSlideRules(a_c);
 				KeepFallStart(a_c);
+			}
+			if (applies) {
+				WatchForStall(a_c, sliding);
 			}
 		}
 	}
