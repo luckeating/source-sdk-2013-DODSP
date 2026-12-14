@@ -108,13 +108,79 @@ namespace Ashan::SlideFix
 			g_origOnGround(a_state, a_c);
 		}
 
+		// Source rules for an airborne player on a face steeper than the limit (gamemovement.cpp):
+		//  1. AirAccelerate: input may only add speed up to a tiny wish cap (30 HU/s), so holding a
+		//     direction can't out-push gravity.
+		//  2. Clip: whatever horizontal velocity still points INTO the face is removed, so pushing into
+		//     the slope gains nothing; sliding down and strafing along the face are kept.
+		// Vertical velocity (the game's gravity) is left alone; Havok then slides the player down the face.
+		void ApplySourceSlideRules(RE::bhkCharacterController* a_c)
+		{
+			const auto& s = Settings::GetMovement();
+			float       dt = a_c->stepInfo.deltaTime;
+			if (!(dt > 0.0f && dt < 0.1f)) {
+				dt = 1.0f / 60.0f;
+			}
+
+			RE::hkVector4 current;
+			a_c->GetLinearVelocityImpl(current);  // what the character is actually doing (havok units/s)
+			auto&       out = a_c->outVelocity;    // what the game wants this frame (input + gravity)
+			const float wishX = out.quad.m128_f32[0];
+			const float wishY = out.quad.m128_f32[1];
+			float       vx = current.quad.m128_f32[0];
+			float       vy = current.quad.m128_f32[1];
+
+			const float wishSpeed = std::sqrt(wishX * wishX + wishY * wishY);
+			if (wishSpeed > 1e-4f) {
+				const float dirX = wishX / wishSpeed;
+				const float dirY = wishY / wishSpeed;
+				const float cap = s.slideAirWishCap / kHavokToGame;
+				const float wishSpd = (std::min)(wishSpeed, cap);
+				const float addSpeed = wishSpd - (vx * dirX + vy * dirY);
+				if (addSpeed > 0.0f) {
+					const float accel = (std::min)(s.slideAirAccel * wishSpeed * dt, addSpeed);
+					vx += accel * dirX;
+					vy += accel * dirY;
+				}
+			}
+
+			const auto& n = a_c->surfaceInfo.surfaceNormal.quad.m128_f32;
+			const float nLen = std::sqrt(n[0] * n[0] + n[1] * n[1]);
+			if (nLen > 1e-4f) {
+				const float nx = n[0] / nLen;
+				const float ny = n[1] / nLen;
+				const float into = vx * nx + vy * ny;  // < 0 = pushing into the face
+				if (into < 0.0f) {
+					vx -= into * nx;
+					vy -= into * ny;
+				}
+			}
+
+			out.quad.m128_f32[0] = vx;
+			out.quad.m128_f32[1] = vy;
+		}
+
+		// A slide is not a fall: keep the fall start at the current height while sliding, so only a real
+		// drop after leaving the face counts toward fall damage.
+		void KeepFallStart(RE::bhkCharacterController* a_c)
+		{
+			RE::hkVector4 pos;
+			a_c->GetPosition(pos, true);
+			a_c->fallStartHeight = pos.quad.m128_f32[2] * kHavokToGame;
+		}
+
 		void InAirHook(void* a_state, RE::bhkCharacterController* a_c)
 		{
-			// The in-air handler snaps back to on-ground whenever Support is set; keep it clear while sliding.
-			if (a_c && Applies(a_c) && IsSliding(a_c)) {
+			const bool sliding = a_c && Applies(a_c) && IsSliding(a_c);
+			// The in-air handler snaps back to on-ground whenever Support is set; keep it (and jump) clear.
+			if (sliding) {
 				Flags(a_c) &= ~(kSupport | kCanJump);
 			}
 			g_origInAir(a_state, a_c);
+			if (sliding) {
+				ApplySourceSlideRules(a_c);
+				KeepFallStart(a_c);
+			}
 		}
 	}
 

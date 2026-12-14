@@ -43,7 +43,11 @@ namespace Ashan::Settings
 				}
 				const auto key = Trim(line.substr(0, eq));
 				const auto value = Trim(line.substr(eq + 1));
-				if (section == "Movement" && key == "bSlideFix") {
+				if (section == "Movement" && key == "fSlideAirWishCap") {
+					try { g_movement.slideAirWishCap = std::stof(value); } catch (...) {}
+				} else if (section == "Movement" && key == "fSlideAirAccel") {
+					try { g_movement.slideAirAccel = std::stof(value); } catch (...) {}
+				} else if (section == "Movement" && key == "bSlideFix") {
 					g_movement.slideFix = value == "1" || value == "true" || value == "True";
 				} else if (section == "Movement" && key == "fMaxSlopeDeg") {
 					try {
@@ -58,7 +62,10 @@ namespace Ashan::Settings
 		g_movement.maxSlopeDeg = (std::clamp)(g_movement.maxSlopeDeg, 1.0f, 90.0f);
 		SKSE::log::info("settings: [Movement] fMaxSlopeDeg = {:.2f}{}", g_movement.maxSlopeDeg,
 			g_movement.maxSlopeDeg >= 90.0f ? " (vanilla, slope fix off)" : "");
-		SKSE::log::info("settings: [Movement] bSlideFix = {}", g_movement.slideFix ? 1 : 0);
+		g_movement.slideAirWishCap = (std::max)(g_movement.slideAirWishCap, 0.0f);
+		g_movement.slideAirAccel = (std::max)(g_movement.slideAirAccel, 0.0f);
+		SKSE::log::info("settings: [Movement] bSlideFix = {}, fSlideAirWishCap = {:.1f}, fSlideAirAccel = {:.1f}",
+			g_movement.slideFix ? 1 : 0, g_movement.slideAirWishCap, g_movement.slideAirAccel);
 	}
 
 	const Movement& GetMovement() { return g_movement; }
