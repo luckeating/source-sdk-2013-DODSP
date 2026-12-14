@@ -101,7 +101,7 @@ namespace Ashan::SlideFix
 		// by tracing the hull down 2 units and reading the hit FACE's normal (CategorizePosition). Havok contact normals
 		// at convex corners are blends of the two faces (a 0/50-degree ramp lip read 37.5 = "walkable", the 0.1.5
 		// lip hang), so contacts can't own this. Rays can: a ray hit returns the real face normal.
-		// 17 rays straight down (foot centre + 16 around the footprint's edge, see kRadius), from 4 u above the feet,
+		// 17 rays straight down (foot centre + 16 around the footprint's edge, see kRadius), from 12 u above the feet,
 		// with the controller's own collision filter (sees what the player collides with, not the player).
 		// How deep a hit may be and still be "under the feet" depends on its slope: a flat bottom resting on a face
 		// tilted by t touches it with one rim point, so the rest of the footprint stands up to 2r tan(t) above it
@@ -143,7 +143,12 @@ namespace Ashan::SlideFix
 			RE::CFilter filter;
 			a_c->GetCollisionFilterInfo(filter);
 			const auto      feet = player->GetPosition();
-			constexpr float kAbove = 4.0f, kBelow = 130.0f, kSlack = 6.0f;
+			// Rays start 12 u above the feet: a flat bottom resting its rim on a corner hangs its centre (the "feet")
+			// up to 2 u (bottom cone) + 3.5 u (keep distance) BELOW the surface it stands on. 0.1.9 started at +4,
+			// so on a lip the rays alternately began inside the platform (feet 314, top 321: no hit) and above it
+			// (feet 320: hit) - the verdict flipped steep/walkable every frame, 690 slide starts in 2 minutes
+			// (0.1.9 lab, 12:02:01).
+			constexpr float kAbove = 12.0f, kBelow = 130.0f, kSlack = 6.0f;
 			constexpr int   kRing = 16;
 			// The footprint Havok actually stands on: hull radius + the proxy's keep distance (it holds the hull that
 			// far off every surface, so a corner up to ~3.5 u beyond the rim still supports it). 0.1.8 cast at 16 u
