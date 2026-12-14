@@ -84,7 +84,7 @@ namespace Ashan::SlideFix
 		//   sliding (contact)  = Havok touching something, support contacts > 0, all of them steep, no step.
 		//   sliding (hover)    = on-ground, nothing touching, but Bethesda's ground ray hit a face steeper than
 		//                        the limit (kAllowJumpNoContact) - checked after the game's handler ran its ray.
-		bool IsSliding(RE::bhkCharacterController* a_c)
+		bool IsSlidingByContacts(RE::bhkCharacterController* a_c)
 		{
 			if (Flags(a_c) & kTryStep) {
 				return false;
@@ -93,6 +93,115 @@ namespace Ashan::SlideFix
 				return false;
 			}
 			return a_c->supportCount > 0 && a_c->unk31C;
+		}
+
+		// ---- Source-style ground check (0.1.6) -------------------------------------------------------------------
+		// Invariant: "what is under the player's feet" has ONE owner for the player - this probe. Source decides ground
+		// by tracing the hull down 2 units and reading the hit FACE's normal (CategorizePosition). Havok contact normals
+		// at convex corners are blends of the two faces (a 0/50-degree ramp lip read 37.5 = "walkable", the 0.1.5
+		// lip hang), so contacts can't own this. Rays can: a ray hit returns the real face normal.
+		// 9 rays straight down (foot centre + 8 points just inside the 18-unit flat bottom), from 4 u above the feet
+		// to 6 u below, with the controller's own collision filter (sees what the player collides with, not the player).
+		//   walkable hit (n.z >= limit)    -> GROUND   (any part of the footprint on walkable ground = standing; DM ledges)
+		//   only steep hits                -> STEEP    (slide)
+		//   nothing                        -> NONE     (the game's own fall / step-down logic decides)
+		enum class Ground
+		{
+			kUnknown,
+			kWalkable,
+			kSteep,
+			kNone
+		};
+
+		struct GroundProbe
+		{
+			Ground verdict{ Ground::kUnknown };
+			int    walkable{ 0 };
+			int    steep{ 0 };
+			float  steepNormal[3]{ 0.0f, 0.0f, 1.0f };  // averaged steep face normal (for the slide clip)
+		};
+
+		std::atomic<int> g_lastGround{ 0 };
+		std::atomic<bool> g_probeFailLogged{ false };
+
+		GroundProbe ProbeGround(RE::bhkCharacterController* a_c)
+		{
+			GroundProbe r;
+			auto*       player = RE::PlayerCharacter::GetSingleton();
+			auto*       world = a_c ? a_c->GetHavokWorld() : nullptr;
+			if (!player || !world) {
+				return r;
+			}
+			RE::CFilter filter;
+			a_c->GetCollisionFilterInfo(filter);
+			const auto      feet = player->GetPosition();
+			constexpr float kRadius = 16.0f, kAbove = 4.0f, kBelow = 6.0f;
+			constexpr float k = 1.0f / kHavokToGame;
+			float           sx = 0.0f, sy = 0.0f, sz = 0.0f;
+			int             answered = 0;
+			for (int i = 0; i < 9; ++i) {
+				float ox = 0.0f, oy = 0.0f;
+				if (i > 0) {
+					const float a = (i - 1) * (std::numbers::pi_v<float> / 4.0f);
+					ox = kRadius * std::cos(a);
+					oy = kRadius * std::sin(a);
+				}
+				RE::bhkPickData pick{};
+				pick.rayInput.from = RE::hkVector4((feet.x + ox) * k, (feet.y + oy) * k, (feet.z + kAbove) * k, 0.0f);
+				pick.rayInput.to = RE::hkVector4((feet.x + ox) * k, (feet.y + oy) * k, (feet.z - kBelow) * k, 0.0f);
+				pick.rayInput.filterInfo = filter;
+				world->PickObject(pick);
+				if (pick.pickFailed) {
+					continue;
+				}
+				++answered;
+				if (!pick.rayOutput.HasHit()) {
+					continue;
+				}
+				const auto& n = pick.rayOutput.normal.quad.m128_f32;
+				if (n[2] < 0.2f) {
+					continue;  // a wall, not something to stand or slide on
+				}
+				if (n[2] >= a_c->zNormal) {
+					++r.walkable;
+				} else {
+					++r.steep;
+					sx += n[0], sy += n[1], sz += n[2];
+				}
+			}
+			if (answered == 0) {
+				if (!g_probeFailLogged.exchange(true)) {
+					SKSE::log::info("ground probe: Havok answered no rays - using the contact-based verdict instead");
+				}
+				return r;
+			}
+			if (r.steep > 0) {
+				const float len = std::sqrt(sx * sx + sy * sy + sz * sz);
+				if (len > 1e-4f) {
+					r.steepNormal[0] = sx / len, r.steepNormal[1] = sy / len, r.steepNormal[2] = sz / len;
+				}
+			}
+			r.verdict = r.walkable > 0 ? Ground::kWalkable : (r.steep > 0 ? Ground::kSteep : Ground::kNone);
+			const int v = static_cast<int>(r.verdict);
+			if (g_lastGround.exchange(v) != v && r.verdict != Ground::kNone) {
+				SKSE::log::info("ground: {} (rays: {} walkable, {} steep)", r.verdict == Ground::kWalkable ? "walkable" : "steep only",
+					r.walkable, r.steep);
+			}
+			return r;
+		}
+
+		// The slide verdict: steep ground under the feet and none walkable. Falls back to Bethesda's contact flags
+		// (0.1.2 verdict) only if Havok answers no rays.
+		bool IsSliding(RE::bhkCharacterController* a_c, GroundProbe* a_out = nullptr)
+		{
+			const auto r = ProbeGround(a_c);
+			if (a_out) {
+				*a_out = r;
+			}
+			if (r.verdict == Ground::kUnknown) {
+				return IsSlidingByContacts(a_c);
+			}
+			return r.verdict == Ground::kSteep;
 		}
 
 		bool IsHoveringOverSteep(RE::bhkCharacterController* a_c)
@@ -290,8 +399,9 @@ namespace Ashan::SlideFix
 			if (player) {
 				EnforceLimits(a_c);
 			}
-			if (a_c && Applies(a_c) && IsSliding(a_c)) {
-				SwitchToInAir(a_c, "contact");
+			GroundProbe probe;
+			if (a_c && Applies(a_c) && IsSliding(a_c, &probe)) {
+				SwitchToInAir(a_c, probe.verdict == Ground::kSteep ? "rays: only steep ground under the feet" : "contact");
 				RunCurrentStateHandler(a_c);  // in-air handler (through our hook), same frame, as the game does
 				return;
 			}
@@ -305,7 +415,7 @@ namespace Ashan::SlideFix
 
 			// Hover case: the game's ray (fired inside the handler above) found only steep ground under a
 			// player Havok says is touching nothing. Hand over to in-air; the in-air handler runs next step.
-			if (a_c && Applies(a_c) && IsHoveringOverSteep(a_c)) {
+			if (a_c && Applies(a_c) && probe.verdict == Ground::kUnknown && IsHoveringOverSteep(a_c)) {
 				SwitchToInAir(a_c, "hover");
 				return;
 			}
@@ -358,14 +468,15 @@ namespace Ashan::SlideFix
 		//  Clip: whatever horizontal velocity still points INTO the face is removed, so pushing into the slope
 		//  gains nothing; sliding down and strafing along the face are kept. No surfing: speed across the face
 		//  is capped at the air cap. Havok then slides the player down the face.
-		void SlideClip(RE::bhkCharacterController* a_c)
+		void SlideClip(RE::bhkCharacterController* a_c, const float* a_faceNormal)
 		{
 			const auto& s = Settings::GetMovement();
 			auto&       out = a_c->outVelocity;
 			float       vx = out.quad.m128_f32[0];
 			float       vy = out.quad.m128_f32[1];
 
-			const auto& n = a_c->surfaceInfo.surfaceNormal.quad.m128_f32;
+			// The face we slide on: the ray's real face normal when we have one, else Havok's surface normal.
+			const float* n = a_faceNormal ? a_faceNormal : a_c->surfaceInfo.surfaceNormal.quad.m128_f32;
 			const float nLen = std::sqrt(n[0] * n[0] + n[1] * n[1]);
 			if (nLen > 1e-4f) {
 				const float nx = n[0] / nLen;
@@ -454,8 +565,9 @@ namespace Ashan::SlideFix
 				EnforceLimits(a_c);
 				FallDamage::NoteInAir(a_c);  // velocity before this step: the speed we are falling at
 			}
-			const bool applies = a_c && Applies(a_c);
-			const bool sliding = applies && IsSliding(a_c);
+			const bool  applies = a_c && Applies(a_c);
+			GroundProbe probe;
+			const bool  sliding = applies && IsSliding(a_c, &probe);
 			if (applies) {
 				SetSlideFriction(a_c, sliding);
 			}
@@ -479,7 +591,7 @@ namespace Ashan::SlideFix
 				AirAccelerate(a_c);
 			}
 			if (sliding) {
-				SlideClip(a_c);
+				SlideClip(a_c, probe.verdict == Ground::kSteep ? probe.steepNormal : nullptr);
 				KeepFallStart(a_c);
 			}
 			if (applies) {
