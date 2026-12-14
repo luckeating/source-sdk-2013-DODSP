@@ -27,6 +27,8 @@ namespace Ashan::MovementProbe
 		std::string                   g_lastLine;
 		std::uint32_t                 g_samplesSinceLog{ 0 };
 		std::uint64_t                 g_sampleIndex{ 0 };
+		bool                          g_waitingLogged{ false };
+		RE::TESObjectCELL*            g_lastCell{ nullptr };
 
 		float X(const RE::hkVector4& v) { return v.quad.m128_f32[0]; }
 		float Y(const RE::hkVector4& v) { return v.quad.m128_f32[1]; }
@@ -226,15 +228,24 @@ namespace Ashan::MovementProbe
 		{
 			++g_sampleIndex;
 
+			// Every way the probe can be idle is logged once, so a log can never go silent without a reason.
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player) {
+			auto* controller = player ? player->GetCharController() : nullptr;
+			if (!controller) {
+				if (!g_waitingLogged) {
+					SKSE::log::info("waiting for the player's character controller (main menu or loading)");
+					g_waitingLogged = true;
+				}
+				g_lastController = nullptr;
+				g_lastCell = nullptr;
 				return;
 			}
+			g_waitingLogged = false;
 
-			auto* controller = player->GetCharController();
-			if (!controller) {
-				g_lastController = nullptr;
-				return;
+			if (auto* cell = player->GetParentCell(); cell != g_lastCell) {
+				g_lastCell = cell;
+				const char* edid = cell ? cell->GetFormEditorID() : nullptr;
+				SKSE::log::info("--- cell {:08X} {} ---", cell ? cell->GetFormID() : 0u, edid && *edid ? edid : "(no editor id)");
 			}
 
 			if (controller != g_lastController) {
