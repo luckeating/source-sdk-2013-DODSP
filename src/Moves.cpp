@@ -226,8 +226,10 @@ namespace Ashan::Moves
 				// In the air: anything climbable touching the body (Source: the ladder volume grabs you as you pass).
 				static const float dirs[8][2] = { { 1, 0 }, { 0.7071f, 0.7071f }, { 0, 1 }, { -0.7071f, 0.7071f }, { -1, 0 },
 					{ -0.7071f, -0.7071f }, { 0, -1 }, { 0.7071f, -0.7071f } };
+				// Reach r + 24: walking off a ladder's top, the flat bottom's rim keeps the player up until the centre is
+				// ~33 u past the ladder's face (0.2.0 autopilot: r + 10 missed, the player fell past it).
 				const float heights[4] = { -20.0f, 20.0f, 70.0f, 115.0f };
-				FindClimbable(a_c, feet, dirs, 8, r + 10.0f, heights, 4, hit, kind);
+				FindClimbable(a_c, feet, dirs, 8, r + 24.0f, heights, 4, hit, kind);
 			}
 			if (kind == kNotClimbable || !hit.ref) {
 				return false;
@@ -263,6 +265,7 @@ namespace Ashan::Moves
 				}
 				c.nx = nx;
 				c.ny = ny;
+				c.bottom = hit.ref->GetPosition().z;  // the ladder's foot (for "on the floor at the bottom")
 			}
 			g_climb = c;
 			SetOwner(c.rope ? Owner::kRope : Owner::kLadder, a_onGround ? "walked into it" : "touched it in the air");
@@ -270,14 +273,16 @@ namespace Ashan::Moves
 			return true;
 		}
 
-		bool LadderStillTouching(RE::bhkCharacterController* a_c, const MM::V3& a_feet)
+		// Touching = a ray toward the ladder hits it within reach; a_dist = how far its face is from the body axis.
+		bool LadderStillTouching(RE::bhkCharacterController* a_c, const MM::V3& a_feet, float& a_dist)
 		{
-			const float len = Radius(a_c) + 16.0f;
+			const float len = Radius(a_c) + 30.0f;
 			for (const float hgt : { 2.0f, 50.0f, 94.0f }) {  // 2: hold on until the feet are just below the top
 				const MM::V3 from{ a_feet.x, a_feet.y, a_feet.z + hgt };
 				const MM::V3 to{ from.x - g_climb.nx * len, from.y - g_climb.ny * len, from.z };
 				const Hit    h = Ray(a_c, from, to, true);
 				if (h.hit && h.ref && ClimbKind(h.ref) == kLadderKind) {
+					a_dist = h.frac * len;
 					return true;
 				}
 			}
@@ -313,7 +318,8 @@ namespace Ashan::Moves
 			MM::V3       v{};
 
 			if (!g_climb.rope) {
-				if (!LadderStillTouching(a_c, feet)) {
+				float faceDist = 0.0f;
+				if (!LadderStillTouching(a_c, feet, faceDist)) {
 					if (g_climb.lastVz > 30.0f) {
 						// Climbed past the top: carry on up and over onto the top (Source: the ladder ends, you walk off).
 						v = { -g_climb.nx * 150.0f, -g_climb.ny * 150.0f, (std::max)(g_climb.lastVz, 180.0f) };
@@ -332,7 +338,16 @@ namespace Ashan::Moves
 					ReleaseClimb("ladder: jumped off", 500);
 					return true;
 				}
-				v = MM::LadderVelocity(F, R, fwd, side, { g_climb.nx, g_climb.ny, 0.0f }, s.climbSpeed, a_onGround);
+				// "On the floor" (Source: step off by moving away) only at the ladder's foot, not standing on a tower top.
+				const bool onFloor = a_onGround && feet.z < g_climb.bottom + 16.0f;
+				v = MM::LadderVelocity(F, R, fwd, side, { g_climb.nx, g_climb.ny, 0.0f }, s.climbSpeed, onFloor);
+				// Hold the body against the ladder (a grab from up to r + 24 away pulls in), unless stepping off it.
+				const float want = Radius(a_c) + 4.0f;
+				if (faceDist > want + 1.0f && !(onFloor && v.x * g_climb.nx + v.y * g_climb.ny > 0.0f)) {
+					const float pull = (std::min)((faceDist - want) * 8.0f, 200.0f);
+					v.x -= g_climb.nx * pull;
+					v.y -= g_climb.ny * pull;
+				}
 			} else {
 				const float dx = feet.x - g_climb.axisX, dy = feet.y - g_climb.axisY;
 				const float dist = std::sqrt(dx * dx + dy * dy);
@@ -546,13 +561,17 @@ namespace Ashan::Moves
 
 		// ---- crouch slide ---------------------------------------------------------------------------------------------
 		bool g_wasCrouched{ false };
+		bool g_landing{ false };  // first on-ground step after the air
 
 		bool CrouchSlideStep(RE::bhkCharacterController* a_c, const float* a_groundN)
 		{
 			const auto& s = Settings::GetMovement();
 			const bool  crouched = Hull::IsCrouched();
-			const bool  edge = crouched && !g_wasCrouched;
+			// Start on the crouch press, or on landing already crouched (0.2.1: a crouch pressed over a crest or in a
+			// jump never slid - the 0.2.0 slide-lane test crouched in the air and landed walking).
+			const bool  edge = crouched && (!g_wasCrouched || g_landing);
 			g_wasCrouched = crouched;
+			g_landing = false;
 			if (g_owner != Owner::kNone && g_owner != Owner::kCrouchSlide) {
 				return false;
 			}
@@ -662,6 +681,7 @@ namespace Ashan::Moves
 			SetOwner(Owner::kNone, "left the ground");
 		}
 		g_wasCrouched = Hull::IsCrouched();
+		g_landing = true;
 		if (ClimbStep(a_c, false)) {
 			return true;
 		}

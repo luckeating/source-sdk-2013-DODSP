@@ -64,6 +64,7 @@ namespace Ashan::Settings
 				{ "bSourceGroundMove", flag(m.sourceGroundMove) },
 				{ "bDirectInput", flag(m.directInput) },
 				{ "bSourceStepRule", flag(m.sourceStepRule) },
+				{ "fStepHeight", num(m.stepHeight) },
 				{ "fGroundFriction", num(m.groundFriction) },
 				{ "fGroundAccel", num(m.groundAccel) },
 				{ "fStopSpeed", num(m.stopSpeed) },
@@ -150,6 +151,7 @@ namespace Ashan::Settings
 		}
 		m.backSpeedMult = (std::clamp)(m.backSpeedMult, 0.1f, 1.0f);
 		m.bhopCap = (std::clamp)(m.bhopCap, 0.0f, 10.0f);
+		m.stepHeight = (std::clamp)(m.stepHeight, 0.0f, 64.0f);
 		m.crouchSlideEnter = (std::clamp)(m.crouchSlideEnter, 50.0f, 2000.0f);
 		m.crouchSlideFriction = (std::clamp)(m.crouchSlideFriction, 0.0f, 20.0f);
 		m.mantleMinHeight = (std::clamp)(m.mantleMinHeight, 0.0f, 100.0f);

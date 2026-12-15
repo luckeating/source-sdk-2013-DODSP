@@ -75,6 +75,9 @@ namespace Ashan::Settings
 		// Source step rule (0.1.21): the player only steps up onto walkable ground (Bethesda steps onto steep
 		// ramp toes too - the "invisible step" on ramp lips). 0 = Bethesda's step.
 		bool  sourceStepRule{ true };
+		// Step height (0.2.1, Source StepMove / StayOnGround): risers up to this climb without a jump, and walking off a
+		// drop up to this keeps you on the ground. Source sv_stepsize 18 HU = 32 u; 34 leaves room for a 32 riser. 0 = Bethesda.
+		float stepHeight{ 34.0f };
 		float groundFriction{ 4.0f };
 		float groundAccel{ 10.0f };
 		float stopSpeed{ 89.0f };

@@ -422,6 +422,128 @@ namespace Ashan::SlideFix
 			return player ? WishSpeedFor(player, mode) : Settings::GetMovement().speedRun;
 		}
 
+		// ---- 0.2.1: Source StepMove / StayOnGround -------------------------------------------------------------------
+		// Bethesda's step only takes risers below ~1/3 of its step height cleanly (31 u: 24-u stairs stopped dead at every
+		// riser, 32 refused - 0.2.0 autopilot), and nothing keeps a player on the ground over a crest (sprinting off the
+		// slide-lane deck flew 80 u down the ramp). Source moves the origin for both: StepMove lifts onto a tread up to
+		// sv_stepsize (18 HU = 32 u), StayOnGround puts a player who just walked off something back on ground up to that
+		// far below. Invariant: step-ups and step-downs land on walkable ground only, never higher than fStepHeight.
+		struct DownHit
+		{
+			bool  hit{ false };
+			float z{ 0 }, nz{ 0 }, frac{ 1 };
+			float nx{ 0 }, ny{ 0 };
+		};
+		DownHit CastRay(RE::bhkCharacterController* a_c, float ax, float ay, float az, float bx, float by, float bz)
+		{
+			DownHit h;
+			auto*   world = a_c->GetHavokWorld();
+			if (!world) {
+				return h;
+			}
+			RE::CFilter filter;
+			a_c->GetCollisionFilterInfo(filter);
+			constexpr float k = 1.0f / kHavokToGame;
+			RE::bhkPickData pick{};
+			pick.rayInput.from = RE::hkVector4(ax * k, ay * k, az * k, 0.0f);
+			pick.rayInput.to = RE::hkVector4(bx * k, by * k, bz * k, 0.0f);
+			pick.rayInput.filterInfo = filter;
+			world->PickObject(pick);
+			if (pick.pickFailed || !pick.rayOutput.HasHit()) {
+				return h;
+			}
+			h.hit = true;
+			h.frac = pick.rayOutput.hitFraction;
+			h.z = az + (bz - az) * h.frac;
+			h.nx = pick.rayOutput.normal.quad.m128_f32[0];
+			h.ny = pick.rayOutput.normal.quad.m128_f32[1];
+			h.nz = pick.rayOutput.normal.quad.m128_f32[2];
+			return h;
+		}
+		void ShiftPlayer(RE::bhkCharacterController* a_c, float a_dz)
+		{
+			RE::hkVector4 pos;
+			a_c->GetPositionImpl(pos, false);
+			pos.quad.m128_f32[2] += a_dz / kHavokToGame;
+			a_c->SetPositionImpl(pos, false, true);
+		}
+		float StepHeight() { return Settings::GetMovement().stepHeight; }
+
+		// StepMove: moving on the ground toward a riser whose tread is walkable and at most a step up -> lift onto it.
+		void StepUp(RE::bhkCharacterController* a_c, float a_vx, float a_vy)
+		{
+			if (StepHeight() <= 0.0f) {
+				return;
+			}
+			auto*       player = RE::PlayerCharacter::GetSingleton();
+			const float speed = std::sqrt(a_vx * a_vx + a_vy * a_vy);
+			if (!player || speed < 20.0f) {
+				return;
+			}
+			const float dx = a_vx / speed, dy = a_vy / speed;
+			const auto  feet = player->GetPosition();
+			const float r = a_c->radius > 0.0f ? a_c->radius * kHavokToGame : 18.0f;
+			const float look = r + 4.0f + speed * StepTime(a_c) + 4.0f;
+			const DownHit riser = CastRay(a_c, feet.x, feet.y, feet.z + 2.0f, feet.x + dx * look, feet.y + dy * look, feet.z + 2.0f);
+			if (!riser.hit || riser.nz > 0.7f || riser.frac < 1e-3f) {
+				return;  // nothing at the feet, or a walkable slope (walked normally)
+			}
+			const float dist = riser.frac * look;
+			const float tx = feet.x + dx * (dist + 6.0f), ty = feet.y + dy * (dist + 6.0f);
+			const float stepH = StepHeight();
+			const DownHit tread = CastRay(a_c, tx, ty, feet.z + stepH + 2.0f, tx, ty, feet.z + 1.0f);
+			if (!tread.hit || tread.frac < 1e-3f || tread.nz < a_c->zNormal) {
+				return;  // too high, or the "tread" is a steep face (a ramp toe: never a step)
+			}
+			const float h = tread.z - feet.z;
+			if (h < 1.5f || h > stepH) {
+				return;
+			}
+			// Room for the whole hull one step up: over the head here, and above the tread.
+			const float height = Hull::IsCrouched() ? Settings::GetMovement().crouchHeight : 128.0f;
+			if (CastRay(a_c, feet.x, feet.y, feet.z + height - 2.0f, feet.x, feet.y, feet.z + height + h + 2.0f).hit ||
+				CastRay(a_c, tx, ty, tread.z + 2.0f, tx, ty, tread.z + height + 2.0f).hit) {
+				return;
+			}
+			ShiftPlayer(a_c, h + 0.5f);
+			static int s_logged = 0;
+			if (s_logged < 5) {
+				++s_logged;
+				SKSE::log::info("step: Source step-up {:.1f} u (riser {:.0f} u ahead){}", h, dist, s_logged == 5 ? " - logging no more" : "");
+			}
+		}
+
+		// StayOnGround: the first in-air steps after walking off something (no jump), walkable ground up to a step below
+		// the feet -> back down onto it.
+		bool g_jumped{ false };
+		int  g_airSteps{ 0 };
+		void StayOnGround(RE::bhkCharacterController* a_c)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || g_jumped || g_airSteps > 2 || StepHeight() <= 0.0f) {
+				return;
+			}
+			RE::hkVector4 v;
+			a_c->GetLinearVelocityImpl(v);
+			if (v.quad.m128_f32[2] * kHavokToGame > 30.0f) {
+				return;  // going up (ladder top, mantle end): not a walk off
+			}
+			const auto    feet = player->GetPosition();
+			const DownHit g = CastRay(a_c, feet.x, feet.y, feet.z + 2.0f, feet.x, feet.y, feet.z - StepHeight() - 2.0f);
+			if (!g.hit || g.nz < a_c->zNormal) {
+				return;
+			}
+			const float depth = feet.z - g.z;
+			if (depth > 1.0f && depth <= StepHeight()) {
+				ShiftPlayer(a_c, -(depth - 0.5f));
+				static int s_logged = 0;
+				if (s_logged < 5) {
+					++s_logged;
+					SKSE::log::info("step: Source stay-on-ground {:.1f} u down{}", depth, s_logged == 5 ? " - logging no more" : "");
+				}
+			}
+		}
+
 		// 0.2.0 landing dip / camera: the last in-air vertical speed, read on the first on-ground step.
 		float g_lastAirVz{ 0.0f };
 		bool  g_wasInAir{ false };
@@ -532,6 +654,7 @@ namespace Ashan::SlideFix
 			if (std::sqrt(vx * vx + vy * vy) * kHavokToGame > 5.0f) {
 				Flags(a_c) |= kNoFriction;
 			}
+			StepUp(a_c, vx * kHavokToGame, vy * kHavokToGame);
 		}
 
 		void GroundMove(RE::bhkCharacterController* a_c, const GroundProbe* a_probe)
@@ -606,6 +729,8 @@ namespace Ashan::SlideFix
 			}
 			// Really on the ground this step (both steep cases above leave the player falling).
 			if (player) {
+				g_jumped = false;
+				g_airSteps = 0;
 				GroundMove(a_c, &probe);
 				FallDamage::NoteOnGround(a_c);
 			}
@@ -679,7 +804,8 @@ namespace Ashan::SlideFix
 			RE::hkVector4 v;
 			a_c->GetLinearVelocityImpl(v);
 			const auto now = std::chrono::steady_clock::now();
-			if (v.quad.m128_f32[2] * kHavokToGame < -20.0f) {
+			const float vz = v.quad.m128_f32[2] * kHavokToGame;
+			if (vz < -20.0f || vz > 10.0f) {  // descending = not held; rising (a jump) = not held either (0.2.1)
 				g_heldSince = {};
 				return;
 			}
@@ -732,8 +858,13 @@ namespace Ashan::SlideFix
 			if (nLen > 1e-4f) {
 				const float nx = n[0] / nLen;  // horizontal, pointing down the face (out of it)
 				const float ny = n[1] / nLen;
+				// 0.2.1: rising (a jump taking off from a lip or a toe) only the no-climb rule below applies. 0.2.0 also bled
+				// speed along the lip and removed the keys' push while the hull's rim still grazed the lip corner after
+				// takeoff: the jump went where the lip's face pointed, with no A/D control (0.2.0 lab, ramp tops). A rising
+				// player isn't sliding on anything, so jump commitment is the only air rule then, as on flat ground.
+				const bool rising = out.quad.m128_f32[2] * kHavokToGame > 10.0f;
 				const float inputInto = g_airInput[0] * nx + g_airInput[1] * ny;  // < 0 = keys pushing into the face
-				if (inputInto < 0.0f) {
+				if (inputInto < 0.0f && !rising) {
 					vx -= inputInto * nx;
 					vy -= inputInto * ny;
 				}
@@ -753,7 +884,7 @@ namespace Ashan::SlideFix
 				const float across = vx * tx + vy * ty;
 				const float cap = s.airWishCap / kHavokToGame;
 				const float mag = std::abs(across);
-				if (mag > cap) {
+				if (mag > cap && !rising) {
 					const float control = (std::max)(mag, s.stopSpeed / kHavokToGame);
 					const float newMag = (std::max)(mag - control * s.groundFriction * StepTime(a_c), cap);
 					const float delta = std::copysign(newMag, across) - across;
@@ -862,6 +993,10 @@ namespace Ashan::SlideFix
 				g_wasInAir = true;
 				if (Moves::InAir(a_c)) {
 					return;  // I1: a special move owns this step (ladder, rope, mantle)
+				}
+				++g_airSteps;
+				if (!sliding && Settings::GetMovement().sourceGroundMove) {
+					StayOnGround(a_c);
 				}
 			}
 			// Source gravity: swap the handler's gravity term for ours (one value, rising and falling alike);
@@ -996,6 +1131,7 @@ namespace Ashan::SlideFix
 				g_origJumping(a_state, a_c);
 				return;
 			}
+			g_jumped = true;
 			static RE::Setting* gmst = RE::GameSettingCollection::GetSingleton()->GetSetting("fJumpHeightMin");
 			const float vanilla = gmst ? gmst->GetFloat() : 0.0f;
 			const float heightScale = (want > 0.0f && vanilla > 0.0f) ? want / vanilla : 1.0f;
@@ -1050,6 +1186,15 @@ namespace Ashan::SlideFix
 			}
 		}
 
+		// 0.2.1: Bethesda's step height (controller +0x30C, havok units; vanilla 31 u) = Source sv_stepsize at player scale,
+		// so its own step test agrees with StepUp (which owns step-ups for the player). 0 = leave it.
+		if (s.stepHeight > 0.0f && PlayerOnFoot(a_c)) {
+			const float want = s.stepHeight / kHavokToGame;
+			if (std::abs(a_c->unk30C - want) > 1e-5f) {
+				SKSE::log::info("step height: {:.1f} u -> {:.1f} u", a_c->unk30C * kHavokToGame, s.stepHeight);
+				a_c->unk30C = want;
+			}
+		}
 		if (auto* proxy = GetProxy(a_c)) {
 			const float wantHavok = std::cos(s.havokMaxSlopeDeg * deg2rad);
 			if (std::abs(proxy->maxSlopeCosine - wantHavok) > 1e-5f) {

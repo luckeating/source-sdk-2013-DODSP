@@ -169,7 +169,7 @@ namespace Ashan::Autopilot
 			for (const auto& dx : std::vector<std::pair<int, float>>{ { 46, -192 }, { 50, 192 }, { 60, 576 }, { 70, 960 }, { 80, 1344 } }) {
 				const int   deg = dx.first;
 				const float x = dx.second;
-				v.push_back({ std::format("steep {}: running into the toe doesn't climb", deg), x, 120, 0, 0, 0, { Idle(0.4f), Run(2.0f) },
+				v.push_back({ std::format("steep {}: running into the toe doesn't climb", deg), x + 80.0f, 120, 0, 0, 0, { Idle(0.4f), Run(2.0f) },
 					[](const auto& a, std::string& o) {
 						const float mz = MaxOf(a, 1, Z);
 						o = std::format("highest feet {:.1f} u", mz);
@@ -187,7 +187,7 @@ namespace Ashan::Autopilot
 			for (const auto& dx : std::vector<std::pair<int, float>>{ { 30, -1344 }, { 40, -960 }, { 44, -576 } }) {
 				const int   deg = dx.first;
 				const float x = dx.second;
-				v.push_back({ std::format("ramp {}: walks to the top", deg), x, 120, 0, 0, 0, { Idle(0.4f), Run(3.5f) },
+				v.push_back({ std::format("ramp {}: walks to the top", deg), x + 80.0f, 120, 0, 0, 0, { Idle(0.4f), Run(3.5f) },
 					[](const auto& a, std::string& o) {
 						const float mz = MaxOf(a, 1, Z);
 						o = std::format("highest feet {:.0f} u (top 320)", mz);
@@ -202,6 +202,19 @@ namespace Ashan::Autopilot
 					o = std::format("ended at z {:.0f}", z);
 					return z < 20.0f;
 				} });
+			// 6b. Jumping along a ramp-top lip keeps A/D control (0.2.0: the lip's face took it over).
+			for (const float side : { 1.0f, -1.0f }) {
+				// 60-degree ramp top: x 448..704, lip (top of the face) at y 440.75; run east along it, jump, strafe.
+				v.push_back({ std::format("lip jump: strafe {} works", side > 0 ? "off the lip (D)" : "onto the top (A)"), 470, 460, 322, 90, 0,
+					{ Idle(0.4f), Run(0.35f), Phase{ .dur = 0.45f, .fwd = 1.0f, .side = side, .jumpTap = true } },
+					[side](const auto& a, std::string& o) {
+						const auto* j = FirstOf(a, 2);
+						const auto* e = LastOf(a, 2);
+						const float dy = (j && e) ? e->y - j->y : 0.0f;  // D (+1, right of east = south = -y)
+						o = std::format("sideways drift {:+.0f} u during the jump", dy);
+						return side > 0 ? dy < -12.0f : dy > 12.0f;
+					} });
+			}
 			// 7. Stairs (Source step 18 HU = 32 u): risers up to 32 climb, 48 does not.
 			{
 				const float xs[8] = { -1344, -960, -576, -192, 192, 576, 960, 1344 };
@@ -241,7 +254,7 @@ namespace Ashan::Autopilot
 				const int   h = std::get<0>(hx);
 				const float x = std::get<1>(hx);
 				const bool  ok = std::get<2>(hx);
-				v.push_back({ std::format("duck-jump onto {}: {}", h, ok ? "makes it" : "too high"), x, 5420, 0, 0, 0,
+				v.push_back({ std::format("duck-jump onto {}: {}", h, ok ? "makes it" : "too high"), x + 80.0f, 5420, 0, 0, 0,
 					{ Idle(0.4f), Run(0.45f), Phase{ .dur = 0.18f, .fwd = 1.0f, .jumpTap = true }, Phase{ .dur = 1.3f, .fwd = 1.0f, .crouch = true },
 						Phase{ .dur = 0.3f, .crouch = true } },
 					[h, ok](const auto& a, std::string& o) {
@@ -254,16 +267,17 @@ namespace Ashan::Autopilot
 			for (const auto& hx : std::vector<std::pair<int, float>>{ { 40, -1500 }, { 64, -1000 }, { 96, -500 }, { 128, 0 }, { 151, 500 }, { 170, 1000 } }) {
 				const int   h = hx.first;
 				const float x = hx.second;
-				v.push_back({ std::format("mantle {}: {}", h, h <= 151 ? "climbs up" : "out of reach"), x, 5480, 0, 0, 0,
+				// With a jump the feet are ~37 up when the ledge comes in reach, so 151 above the feet reaches 188.
+				v.push_back({ std::format("mantle {}: climbs up", h), x + 80.0f, 5480, 0, 0, 0,
 					{ Idle(0.4f), Run(0.35f), Phase{ .dur = 1.8f, .fwd = 1.0f, .jumpHeld = true, .jumpTap = true }, Idle(0.4f) },
 					[h](const auto& a, std::string& o) {
 						const float z = Last(a).z;
 						const bool  mantled = Saw(a, Moves::Owner::kMantle);
 						o = std::format("ended at z {:.0f}, mantle {}", z, mantled ? "used" : "not used");
-						return h <= 151 ? std::abs(z - h) < 6.0f : z < 10.0f;
+						return std::abs(z - h) < 6.0f;
 					} });
 			}
-			v.push_back({ "mantle 112 under an 80 roof: crouch mantle", 1500, 5480, 0, 0, 0,
+			v.push_back({ "mantle 112 under an 80 roof: crouch mantle", 1580, 5480, 0, 0, 0,
 				{ Idle(0.4f), Run(0.35f), Phase{ .dur = 1.8f, .fwd = 1.0f, .jumpHeld = true, .jumpTap = true }, Idle(0.6f) },
 				[](const auto& a, std::string& o) {
 					const auto& e = Last(a);
@@ -322,7 +336,7 @@ namespace Ashan::Autopilot
 				} });
 			// 14. Crouch slide: sprint down the slide lane, crouch on the flat.
 			v.push_back({ "crouch slide: slides on, no boost", 0, 8130, 162, 0, 0,
-				{ Idle(0.4f), Run(1.3f, 0), Phase{ .dur = 3.0f, .pace = 0, .crouch = true } },
+				{ Idle(0.4f), Run(1.6f, 0), Phase{ .dur = 3.0f, .pace = 0, .crouch = true } },
 				[sprint](const auto& a, std::string& o) {
 					const auto* a0 = FirstOf(a, 2);
 					const auto& e = Last(a);
