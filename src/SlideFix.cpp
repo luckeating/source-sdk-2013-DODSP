@@ -237,6 +237,31 @@ namespace Ashan::SlideFix
 
 		// The slide verdict: steep ground under the feet and none walkable. Falls back to Bethesda's contact flags
 		// (0.1.2 verdict) only if Havok answers no rays.
+		// Jump timing (0.1.17 probe): when the Jump key went down, so takeoff can be measured against it.
+		std::atomic<std::int64_t> g_jumpKeyMs{ 0 };
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+
+		// Jump refused (0.1.18 probe): the Jump key went down but no takeoff followed within 150 ms. Logs where the
+		// player was and what the game's jump gate saw, so "the game won't let me jump" can be read from the log.
+		const char* VerdictName(int a_v) { return a_v == 0 ? "unknown" : a_v == 1 ? "walkable" : a_v == 2 ? "steep" : "none"; }
+		void CheckJumpRefused(RE::bhkCharacterController* a_c, const char* a_where, const GroundProbe& a_probe)
+		{
+			const std::int64_t key = g_jumpKeyMs.load();
+			if (key <= 0 || NowMs() - key < 150) {
+				return;
+			}
+			std::int64_t expected = key;
+			if (!g_jumpKeyMs.compare_exchange_strong(expected, 0)) {
+				return;
+			}
+			SKSE::log::info("jump refused: Jump key {} ms ago, no takeoff. Player {} (state {}), can-jump flag {}, support contacts {}, rays: {} ({} walkable, {} steep), surface {:.1f} deg",
+				NowMs() - key, a_where, CurrentState(a_c), (Flags(a_c) & kCanJump) ? "set" : "clear", a_c->supportCount,
+				VerdictName(static_cast<int>(a_probe.verdict)), a_probe.walkable, a_probe.steep, SurfaceDeg(a_c));
+		}
+
 		bool IsSliding(RE::bhkCharacterController* a_c, GroundProbe* a_out = nullptr)
 		{
 			const auto r = ProbeGround(a_c);
@@ -369,12 +394,6 @@ namespace Ashan::SlideFix
 			return true;
 		}
 
-		// Jump timing (0.1.17 probe): when the Jump key went down, so takeoff can be measured against it.
-		std::atomic<std::int64_t> g_jumpKeyMs{ 0 };
-		std::int64_t NowMs()
-		{
-			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-		}
 
 		class JumpKeyWatch : public RE::BSTEventSink<RE::InputEvent*>
 		{
@@ -570,6 +589,9 @@ namespace Ashan::SlideFix
 				}
 			}
 			g_origOnGround(a_state, a_c);
+			if (player) {
+				CheckJumpRefused(a_c, "on the ground", probe);
+			}
 
 			// Hover case: the game's ray (fired inside the handler above) found only steep ground under a
 			// player Havok says is touching nothing. Hand over to in-air; the in-air handler runs next step.
@@ -776,9 +798,18 @@ namespace Ashan::SlideFix
 			}
 			const bool  applies = a_c && Applies(a_c);
 			GroundProbe probe;
-			const bool  sliding = applies && IsSliding(a_c, &probe);
+			// 0.1.18: in the air, a slide needs the hull to actually touch something (Havok support contact). The rays
+			// accept steep hits deep enough to cover a flat bottom resting on a face (60 deg: 68 u), so a jump arc that
+			// only PASSED OVER a steep ramp counted as sliding and the across-face cap cut the player to 53 u/s in mid-air
+			// (0.1.17 lab 10:48:43, 10:49:01, 10:49:33: 338 -> 83/53/86 u/s, then a straight drop - the "invisible wall"
+			// and "won't even let me try to jump onto it"). Source clips only against planes the hull really hits.
+			const bool  touching = a_c && a_c->supportCount > 0;
+			const bool  sliding = applies && IsSliding(a_c, &probe) && (!player || touching);
 			if (applies) {
 				SetSlideFriction(a_c, sliding);
+			}
+			if (player) {
+				CheckJumpRefused(a_c, "in the air", probe);
 			}
 			// The in-air handler snaps back to on-ground whenever Support is set; keep it (and jump) clear.
 			if (sliding) {
