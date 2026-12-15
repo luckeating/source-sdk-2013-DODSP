@@ -98,10 +98,10 @@ namespace Ashan::Settings
 		bool  crouchSlide{ true };
 		float crouchSlideEnter{ 351.0f };   // horizontal speed needed to start one (run/sprint midpoint)
 		float crouchSlideFriction{ 0.6f };  // proportional, per second (Source ground friction is 4)
-		// Mantle (Dark Messiah): jump at a ledge and hold Jump + forward. Ledges 24..151 u above the feet (DM 85 HU);
+		// Mantle (Dark Messiah): jump at a ledge and hold Jump + forward. Ledges 8..151 u above the feet (DM 85 HU);
 		// crouch mantle when there is 64..128 u of room on top.
 		bool  mantle{ true };
-		float mantleMinHeight{ 24.0f };
+		float mantleMinHeight{ 8.0f };
 		float mantleMaxHeight{ 151.0f };
 		float mantleRiseSpeed{ 420.0f };
 		float mantleForwardSpeed{ 220.0f };

@@ -214,8 +214,8 @@ namespace Ashan::Moves
 				// Moving: look along the wish (Source: walking into a ladder).
 				const float wx = (sn * a_fwd + cs * a_side) / inLen, wy = (cs * a_fwd - sn * a_side) / inLen;
 				const float dirs[1][2] = { { wx, wy } };
-				const float heights[3] = { 10.0f, 50.0f, 90.0f };
-				if (FindClimbable(a_c, feet, dirs, 1, r + 12.0f, heights, 3, hit, kind) && kind == kLadderKind) {
+				const float heights[4] = { 10.0f, 50.0f, 90.0f, 115.0f };  // 115: a rope hanging above head height
+				if (FindClimbable(a_c, feet, dirs, 1, r + 12.0f, heights, 4, hit, kind) && kind == kLadderKind) {
 					const float hl = std::sqrt(hit.n.x * hit.n.x + hit.n.y * hit.n.y);
 					if (hl > 0.5f && (hit.n.x * wx + hit.n.y * wy) / hl > -0.4f) {
 						kind = kNotClimbable;  // not walking INTO it
@@ -226,8 +226,8 @@ namespace Ashan::Moves
 				// In the air: anything climbable touching the body (Source: the ladder volume grabs you as you pass).
 				static const float dirs[8][2] = { { 1, 0 }, { 0.7071f, 0.7071f }, { 0, 1 }, { -0.7071f, 0.7071f }, { -1, 0 },
 					{ -0.7071f, -0.7071f }, { 0, -1 }, { 0.7071f, -0.7071f } };
-				const float heights[3] = { -20.0f, 20.0f, 70.0f };
-				FindClimbable(a_c, feet, dirs, 8, r + 10.0f, heights, 3, hit, kind);
+				const float heights[4] = { -20.0f, 20.0f, 70.0f, 115.0f };
+				FindClimbable(a_c, feet, dirs, 8, r + 10.0f, heights, 4, hit, kind);
 			}
 			if (kind == kNotClimbable || !hit.ref) {
 				return false;
@@ -273,7 +273,7 @@ namespace Ashan::Moves
 		bool LadderStillTouching(RE::bhkCharacterController* a_c, const MM::V3& a_feet)
 		{
 			const float len = Radius(a_c) + 16.0f;
-			for (const float hgt : { 6.0f, 50.0f, 94.0f }) {
+			for (const float hgt : { 2.0f, 50.0f, 94.0f }) {  // 2: hold on until the feet are just below the top
 				const MM::V3 from{ a_feet.x, a_feet.y, a_feet.z + hgt };
 				const MM::V3 to{ from.x - g_climb.nx * len, from.y - g_climb.ny * len, from.z };
 				const Hit    h = Ray(a_c, from, to, true);
@@ -602,9 +602,13 @@ namespace Ashan::Moves
 				CurrentState(a_c) != kStateSwimming) {
 				return;
 			}
-			if (g_owner != Owner::kNone) {
+			if (g_owner == Owner::kMantle || g_owner == Owner::kCrouchSlide) {
 				SetOwner(Owner::kNone, "in the water");
 				Input::ForceCrouch(0, false);
+			}
+			// Ladders and ropes work in water too (the pool ladder): swim into one and it takes over.
+			if (ClimbStep(a_c, false)) {
+				return;
 			}
 			const float  dt = StepTime(a_c);
 			const MM::V3 cur = Velocity(a_c);

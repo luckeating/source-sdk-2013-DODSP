@@ -241,8 +241,8 @@ namespace Ashan::Autopilot
 				const int   h = std::get<0>(hx);
 				const float x = std::get<1>(hx);
 				const bool  ok = std::get<2>(hx);
-				v.push_back({ std::format("duck-jump onto {}: {}", h, ok ? "makes it" : "too high"), x, 5480, 0, 0, 0,
-					{ Idle(0.4f), Run(0.35f), Phase{ .dur = 0.12f, .fwd = 1.0f, .jumpTap = true }, Phase{ .dur = 1.3f, .fwd = 1.0f, .crouch = true },
+				v.push_back({ std::format("duck-jump onto {}: {}", h, ok ? "makes it" : "too high"), x, 5420, 0, 0, 0,
+					{ Idle(0.4f), Run(0.45f), Phase{ .dur = 0.18f, .fwd = 1.0f, .jumpTap = true }, Phase{ .dur = 1.3f, .fwd = 1.0f, .crouch = true },
 						Phase{ .dur = 0.3f, .crouch = true } },
 					[h, ok](const auto& a, std::string& o) {
 						const float z = Last(a).z;
@@ -376,7 +376,7 @@ namespace Ashan::Autopilot
 				ctrl->GetPositionImpl(cpos, false);
 			}
 			const RE::NiPoint3 to{ a_s.x, a_s.y, a_s.z + 2.0f };
-			player->SetPosition(to);
+			player->SetPosition(to, true);  // Actor::SetPosition, also moves the character controller
 			if (ctrl) {
 				// Whatever SetPosition did to the controller, put it at its old place + the same move (no centre-offset guess).
 				cpos.quad.m128_f32[0] += (to.x - oldFeet.x) / kH;
