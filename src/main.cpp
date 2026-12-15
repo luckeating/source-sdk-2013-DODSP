@@ -1,14 +1,17 @@
-// AshanCore - stage 1e: Source/Dark Messiah movement for the player: slope limit + slides, air control, jump, gravity,
+// AshanCore 0.2.0 - stage 2: the full Source / Dark Messiah movement set (ladders, ropes, mantle, swimming, crouch
+// slide, duck-jump, bunny-hop cap, view effects) plus the in-game autopilot test suite. Stage 1e: Source/Dark Messiah movement for the player: slope limit + slides, air control, jump, gravity,
 // ground friction/acceleration and DM speeds (SlideFix = state-handler hooks), fall damage (FallDamage), flat-bottom
 // hull and crouch hull (Hull), crouch camera (CrouchCam), and the movement probe (MovementProbe).
 // Logs on load, prints to the console once game data has loaded, and logs the player's
 // character controller from the moment game data loads, however the player enters the world
 // (save, new game, or coc from the main menu).
 
+#include "Autopilot.h"
 #include "CrouchCam.h"
 #include "FallDamage.h"
 #include "Hull.h"
 #include "MovementProbe.h"
+#include "Moves.h"
 #include "Settings.h"
 #include "SlideFix.h"
 
@@ -24,6 +27,7 @@ namespace
 			// Start here, not on load-game/new-game: coc from the main menu sends neither (0.0.2 never sampled).
 			Ashan::MovementProbe::Start();
 			Ashan::SlideFix::InstallInputWatch();
+			Ashan::Autopilot::Install();
 		}
 	}
 }
@@ -39,6 +43,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	Ashan::FallDamage::Install();
 	Ashan::Hull::Install();
 	Ashan::CrouchCam::Install();
+	Ashan::Moves::Install();
 
 	if (auto* messaging = SKSE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnSKSEMessage);

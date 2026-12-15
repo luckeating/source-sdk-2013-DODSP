@@ -1,5 +1,7 @@
 #include "MovementProbe.h"
 
+#include "Moves.h"
+
 #include "CrouchCam.h"
 #include "Hull.h"
 
@@ -337,6 +339,12 @@ namespace Ashan::MovementProbe
 			auto line = std::format("pos ({:.0f},{:.0f},{:.0f}){} speed {:.0f} u/s state {} support {} surface {:.1f} deg (n.z {:.3f}) supportNorm {:.1f} deg flags 0x{:08X} contacts {}{} fallTime {:.2f}{}",
 				pos.x, pos.y, pos.z, eye, hSpeed, StateName(state), SupportName(support), AngleFromCos(surfZ), surfZ, AngleFromCos(suppZ),
 				Raw32(controller->flags), controller->supportCount, controller->unk31C ? " all-steep" : "", controller->fallTime, IsNoclipOn() ? " NOCLIP(tcl)" : "");
+			if (const auto mv = Moves::Current(); mv != Moves::Owner::kNone) {
+				line += std::format(" MOVE {}", Moves::Name(mv));
+			}
+			if (const float ex = CrouchCam::GetExtraOffset(); std::abs(ex) > 0.5f) {
+				line += std::format(" view-fx {:.1f}", ex);
+			}
 
 			if (line != g_lastLine || ++g_samplesSinceLog >= 20) {
 				SKSE::log::info("[{:>6}] {}", g_sampleIndex, line);

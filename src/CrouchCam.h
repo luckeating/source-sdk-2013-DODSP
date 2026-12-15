@@ -18,6 +18,14 @@ namespace Ashan::CrouchCam
 	// For the probe: current skeleton offset (game units, >= 0), the animation's own eye height above the feet
 	// (camera bone above the skeleton root, independent of our offset), and that eye height low-passed (what the
 	// offset is measured from: crouched view = base - offset = fCrouchEyeHeight).
+	// 0.2.0 duck-jump: the hull swapped in the air while the feet moved by the hull difference - jump the view blend
+	// to the end state so the eye stays where it was (Source keeps the eye still through an in-air duck).
+	void SnapCrouched(bool a_crouched);
+	// 0.2.0 landing dip: kick the view down (a spring brings it back), u/s of the spring. Thread-safe.
+	void Kick(float a_speed);
+	// Total view offset from the extra effects (dip + stair smoothing), for the probe.
+	float GetExtraOffset();
+
 	float GetOffset();
 	float GetAnimEye();
 	float GetSneakEye();

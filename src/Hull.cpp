@@ -1,5 +1,8 @@
 #include "Hull.h"
 
+#include "CrouchCam.h"
+#include "Input.h"
+
 #include "Settings.h"
 
 #include <atomic>
@@ -316,6 +319,50 @@ namespace Ashan::Hull
 		}
 	}
 
+	namespace
+	{
+		// Move the controller (and so the player) straight up/down by a_dz game units, no sweep (the space is known free).
+		void ShiftFeet(RE::bhkCharacterController* a_c, float a_dz)
+		{
+			RE::hkVector4 pos;
+			a_c->GetPositionImpl(pos, false);
+			pos.quad.m128_f32[2] += a_dz / kHavokToGame;
+			a_c->SetPositionImpl(pos, false, true);
+		}
+
+		// Room for the feet to come down a_dz: rays down from the feet at the centre and 8 rim points.
+		bool RoomBelow(RE::bhkCharacterController* a_c, float a_dz)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* world = a_c->GetHavokWorld();
+			if (!player || !world) {
+				return false;
+			}
+			RE::CFilter filter;
+			a_c->GetCollisionFilterInfo(filter);
+			const auto      feet = player->GetPosition();
+			const float     r = a_c->radius > 0.0f ? a_c->radius * kHavokToGame : 18.0f;
+			constexpr float k = 1.0f / kHavokToGame;
+			for (int i = 0; i <= 8; ++i) {
+				float ox = 0.0f, oy = 0.0f;
+				if (i > 0) {
+					const float ang = (i - 1) * (std::numbers::pi_v<float> / 4.0f);
+					ox = r * std::cos(ang);
+					oy = r * std::sin(ang);
+				}
+				RE::bhkPickData pick{};
+				pick.rayInput.from = RE::hkVector4((feet.x + ox) * k, (feet.y + oy) * k, (feet.z + 2.0f) * k, 0.0f);
+				pick.rayInput.to = RE::hkVector4((feet.x + ox) * k, (feet.y + oy) * k, (feet.z - a_dz - 6.0f) * k, 0.0f);
+				pick.rayInput.filterInfo = filter;
+				world->PickObject(pick);
+				if (pick.pickFailed || pick.rayOutput.HasHit()) {
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
 	void UpdateCrouch(RE::bhkCharacterController* a_c)
 	{
 		const auto& s = Settings::GetMovement();
@@ -336,12 +383,26 @@ namespace Ashan::Hull
 		if (!g_crouch.live) {
 			return;
 		}
-		const auto* st = player->AsActorState();
-		const bool  wantCrouch = st && st->IsSneaking() && !player->IsOnMount();
+		const bool wantCrouch = Input::CrouchWanted() && !player->IsOnMount();
+		// Duck-jump (0.2.0, Source FinishDuck / FinishUnDuck): in the air the HEAD stays put - crouching pulls the feet
+		// up by the hull difference (the crouched hull then fills the upper part of the space the standing hull already
+		// had, so it always fits), standing up lets the feet down again if there is room below.
+		const bool inAir = a_c->context.currentState != RE::hkpCharacterStateType::kOnGround &&
+		                   a_c->context.currentState != RE::hkpCharacterStateType::kSwimming;
+		const float delta = 128.0f - s.crouchHeight;
 		if (wantCrouch && !g_crouch.crouched) {
-			GoCrouched(a_c);
+			if (GoCrouched(a_c) && inAir && s.duckJump) {
+				ShiftFeet(a_c, delta);
+				CrouchCam::SnapCrouched(true);
+				SKSE::log::info("duck-jump: crouched in the air, feet pulled up {:.0f} u", delta);
+			}
 		} else if (!wantCrouch && g_crouch.crouched) {
-			if (HasHeadroom(a_c)) {
+			if (inAir && s.duckJump && RoomBelow(a_c, delta)) {
+				ShiftFeet(a_c, -delta);
+				GoStanding();
+				CrouchCam::SnapCrouched(false);
+				SKSE::log::info("duck-jump: stood up in the air, feet let down {:.0f} u", delta);
+			} else if (HasHeadroom(a_c)) {
 				GoStanding();
 			} else {
 				static auto s_last = std::chrono::steady_clock::time_point{};

@@ -63,6 +63,7 @@ namespace Ashan::Settings
 				{ "fGravity", num(m.gravity) },
 				{ "bSourceGroundMove", flag(m.sourceGroundMove) },
 				{ "bDirectInput", flag(m.directInput) },
+				{ "bSourceStepRule", flag(m.sourceStepRule) },
 				{ "fGroundFriction", num(m.groundFriction) },
 				{ "fGroundAccel", num(m.groundAccel) },
 				{ "fStopSpeed", num(m.stopSpeed) },
@@ -71,6 +72,29 @@ namespace Ashan::Settings
 				{ "fSpeedSprint", num(m.speedSprint) },
 				{ "fSpeedSneak", num(m.speedSneak) },
 				{ "fBackSpeedMult", num(m.backSpeedMult) },
+				{ "fBhopCap", num(m.bhopCap) },
+				{ "bDuckJump", flag(m.duckJump) },
+				{ "bCrouchSlide", flag(m.crouchSlide) },
+				{ "fCrouchSlideEnter", num(m.crouchSlideEnter) },
+				{ "fCrouchSlideFriction", num(m.crouchSlideFriction) },
+				{ "bMantle", flag(m.mantle) },
+				{ "fMantleMinHeight", num(m.mantleMinHeight) },
+				{ "fMantleMaxHeight", num(m.mantleMaxHeight) },
+				{ "fMantleRiseSpeed", num(m.mantleRiseSpeed) },
+				{ "fMantleForwardSpeed", num(m.mantleForwardSpeed) },
+				{ "bClimb", flag(m.climb) },
+				{ "fClimbSpeed", num(m.climbSpeed) },
+				{ "fLadderJumpSpeed", num(m.ladderJumpSpeed) },
+				{ "bSourceSwim", flag(m.sourceSwim) },
+				{ "bLandingDip", flag(m.landingDip) },
+				{ "bStairSmooth", flag(m.stairSmooth) },
+				{ "iAutopilotKey", [&m](const std::string& a_value) {
+					 try {
+						 m.autopilotKey = static_cast<std::uint32_t>(std::stoul(a_value, nullptr, 0));
+					 } catch (...) {
+						 SKSE::log::info("settings: '{}' is not a key code", a_value);
+					 }
+				 } },
 			};
 		}
 	}
@@ -125,6 +149,15 @@ namespace Ashan::Settings
 			*v = (std::clamp)(*v, 1.0f, 2000.0f);
 		}
 		m.backSpeedMult = (std::clamp)(m.backSpeedMult, 0.1f, 1.0f);
+		m.bhopCap = (std::clamp)(m.bhopCap, 0.0f, 10.0f);
+		m.crouchSlideEnter = (std::clamp)(m.crouchSlideEnter, 50.0f, 2000.0f);
+		m.crouchSlideFriction = (std::clamp)(m.crouchSlideFriction, 0.0f, 20.0f);
+		m.mantleMinHeight = (std::clamp)(m.mantleMinHeight, 0.0f, 100.0f);
+		m.mantleMaxHeight = (std::clamp)(m.mantleMaxHeight, m.mantleMinHeight + 1.0f, 400.0f);
+		m.mantleRiseSpeed = (std::clamp)(m.mantleRiseSpeed, 50.0f, 2000.0f);
+		m.mantleForwardSpeed = (std::clamp)(m.mantleForwardSpeed, 50.0f, 1000.0f);
+		m.climbSpeed = (std::clamp)(m.climbSpeed, 20.0f, 2000.0f);
+		m.ladderJumpSpeed = (std::clamp)(m.ladderJumpSpeed, 0.0f, 2000.0f);
 		m.crouchEyeHeight = (std::clamp)(m.crouchEyeHeight, 10.0f, 150.0f);
 		m.crouchCamTime = (std::clamp)(m.crouchCamTime, 0.0f, 2.0f);
 
@@ -140,10 +173,15 @@ namespace Ashan::Settings
 			m.crouchEyeHeight, m.crouchCamTime);
 		SKSE::log::info("settings: [Movement] fHullBottomCone = {:.1f}{}, bSourceGravity = {}, fGravity = {:.0f}",
 			m.hullBottomCone, m.hullBottomCone < 0.0f ? " (vanilla hull)" : "", m.sourceGravity ? 1 : 0, m.gravity);
-		SKSE::log::info("settings: [Movement] bDirectInput = {}", m.directInput ? 1 : 0);
+		SKSE::log::info("settings: [Movement] bDirectInput = {}, bSourceStepRule = {}", m.directInput ? 1 : 0, m.sourceStepRule ? 1 : 0);
 		SKSE::log::info("settings: [Movement] bSourceGroundMove = {}, friction {:.1f}, accel {:.1f}, stop speed {:.0f}; speeds run {:.0f} walk {:.0f} sprint {:.0f} sneak {:.0f} back x{:.2f}",
 			m.sourceGroundMove ? 1 : 0, m.groundFriction, m.groundAccel, m.stopSpeed, m.speedRun, m.speedWalk, m.speedSprint, m.speedSneak,
 			m.backSpeedMult);
+		SKSE::log::info("settings: [Movement] fBhopCap = {:.2f}, bDuckJump = {}, bCrouchSlide = {} (enter {:.0f}, friction {:.2f}), bMantle = {} ({:.0f}..{:.0f} u)",
+			m.bhopCap, m.duckJump ? 1 : 0, m.crouchSlide ? 1 : 0, m.crouchSlideEnter, m.crouchSlideFriction, m.mantle ? 1 : 0, m.mantleMinHeight,
+			m.mantleMaxHeight);
+		SKSE::log::info("settings: [Movement] bClimb = {} (speed {:.0f}, jump-off {:.0f}), bSourceSwim = {}, bLandingDip = {}, bStairSmooth = {}, iAutopilotKey = 0x{:X}",
+			m.climb ? 1 : 0, m.climbSpeed, m.ladderJumpSpeed, m.sourceSwim ? 1 : 0, m.landingDip ? 1 : 0, m.stairSmooth ? 1 : 0, m.autopilotKey);
 	}
 
 	const Movement& GetMovement() { return g_movement; }

@@ -1,8 +1,12 @@
 #include "SlideFix.h"
 
 #include "FallDamage.h"
+#include "CrouchCam.h"
 #include "Hull.h"
+#include "Input.h"
+#include "MoveMath.h"
 #include "MovementProbe.h"
+#include "Moves.h"
 #include "Settings.h"
 
 #include <algorithm>
@@ -232,15 +236,6 @@ namespace Ashan::SlideFix
 				}
 			}
 			r.verdict = r.walkable > 0 ? Ground::kWalkable : (r.steep > 0 ? Ground::kSteep : Ground::kNone);
-			// 0.1.20: perched on a steep face. The step-height window above keeps a grounded player on walkable ground
-			// up to 31 u below - but if that floor is only "under" us through the window while a steep face holds the
-			// hull clearly higher, the player is resting ON the face, not standing on the floor. 0.1.19 lab
-			// (11:52:25-37): parked 17-23 u up the 60/70-degree toes, OnGround, speed 0, rays "walkable (15, 2 steep)";
-			// backing off dropped them those 17 u (the "invisible stair step"), and the game refused jumps there
-			// (its support was the steep face). Source's ground trace would hit the face first and slide them off.
-			if (r.verdict == Ground::kWalkable && r.walkDepth > kSlack && r.steep > 0 && r.steepDepth < r.walkDepth - kSlack) {
-				r.verdict = Ground::kSteep;
-			}
 			const int v = static_cast<int>(r.verdict);
 			if (g_lastGround.exchange(v) != v && r.verdict != Ground::kNone) {
 				SKSE::log::info("ground: {} (rays: {} walkable, {} steep)", r.verdict == Ground::kWalkable ? "walkable" : "steep only",
@@ -249,31 +244,19 @@ namespace Ashan::SlideFix
 			return r;
 		}
 
-		// The slide verdict: steep ground under the feet and none walkable. Falls back to Bethesda's contact flags
-		// (0.1.2 verdict) only if Havok answers no rays.
-		// Jump timing (0.1.17 probe): when the Jump key went down, so takeoff can be measured against it.
-		std::atomic<std::int64_t> g_jumpKeyMs{ 0 };
-		std::int64_t NowMs()
-		{
-			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-		}
-
-		// Jump refused (0.1.18 probe): the Jump key went down but no takeoff followed within 150 ms. Logs where the
-		// player was and what the game's jump gate saw, so "the game won't let me jump" can be read from the log.
+		// Jump refused (0.1.18 probe): the Jump key went down on the ground but no takeoff followed within 150 ms. Logs
+		// where the player was and what the game's jump gate saw. 0.2.0: the key itself is Input's (one owner).
 		const char* VerdictName(int a_v) { return a_v == 0 ? "unknown" : a_v == 1 ? "walkable" : a_v == 2 ? "steep" : "none"; }
 		void CheckJumpRefused(RE::bhkCharacterController* a_c, const char* a_where, const GroundProbe& a_probe)
 		{
-			const std::int64_t key = g_jumpKeyMs.load();
-			if (key <= 0 || NowMs() - key < 150) {
+			const std::int64_t key = Input::PeekJumpTimingMs();
+			if (key <= 0 || Input::NowMs() - key < 150) {
 				return;
 			}
-			std::int64_t expected = key;
-			if (!g_jumpKeyMs.compare_exchange_strong(expected, 0)) {
-				return;
-			}
-			SKSE::log::info("jump refused: Jump key {} ms ago, no takeoff. Player {} (state {}), can-jump flag {}, support contacts {}, rays: {} ({} walkable, {} steep), surface {:.1f} deg",
-				NowMs() - key, a_where, CurrentState(a_c), (Flags(a_c) & kCanJump) ? "set" : "clear", a_c->supportCount,
-				VerdictName(static_cast<int>(a_probe.verdict)), a_probe.walkable, a_probe.steep, SurfaceDeg(a_c));
+			Input::ClearJumpTiming();
+			SKSE::log::info("jump refused: Jump key {} ms ago, no takeoff. Player {} (state {}), can-jump flag {}, support contacts {}, rays: {} ({} walkable, {} steep), surface {:.1f} deg, move {}",
+				Input::NowMs() - key, a_where, CurrentState(a_c), (Flags(a_c) & kCanJump) ? "set" : "clear", a_c->supportCount,
+				VerdictName(static_cast<int>(a_probe.verdict)), a_probe.walkable, a_probe.steep, SurfaceDeg(a_c), Moves::Name(Moves::Current()));
 		}
 
 		bool IsSliding(RE::bhkCharacterController* a_c, GroundProbe* a_out = nullptr)
@@ -373,16 +356,13 @@ namespace Ashan::SlideFix
 		// the game isn't taking player movement right now (scripted control locks, menus). a_mag = stick deflection 0..1.
 		bool DirectWish(RE::PlayerCharacter* a_player, float& a_x, float& a_y, float& a_mag)
 		{
-			if (!Settings::GetMovement().directInput || !a_player) {
+			if (!a_player || (!Settings::GetMovement().directInput && !Input::Overridden())) {
 				return false;
 			}
-			auto* pc = RE::PlayerControls::GetSingleton();
-			auto* cm = RE::ControlMap::GetSingleton();
-			if (!pc || !cm || !cm->IsMovementControlsEnabled()) {
+			float iy = 0.0f, ix = 0.0f;  // forward, strafe right
+			if (!Input::Move(iy, ix)) {
 				return false;
 			}
-			float       ix = pc->data.moveInputVec.x;  // + = strafe right
-			float       iy = pc->data.moveInputVec.y;  // + = forward
 			const float mag = std::sqrt(ix * ix + iy * iy);
 			if (mag < 0.05f) {
 				a_x = a_y = a_mag = 0.0f;
@@ -402,36 +382,11 @@ namespace Ashan::SlideFix
 			static bool logged = false;
 			if (!logged) {
 				logged = true;
-				SKSE::log::info("direct input: first move - stick ({:+.2f}, {:+.2f}), heading {:.0f} deg -> wish ({:+.2f}, {:+.2f})",
-					pc->data.moveInputVec.x, pc->data.moveInputVec.y, yaw * 57.29578f, a_x, a_y);
+				SKSE::log::info("direct input: first move - keys (fwd {:+.2f}, side {:+.2f}), heading {:.0f} deg -> wish ({:+.2f}, {:+.2f})", iy * mag,
+					ix * mag, yaw * 57.29578f, a_x, a_y);
 			}
 			return true;
 		}
-
-
-		class JumpKeyWatch : public RE::BSTEventSink<RE::InputEvent*>
-		{
-		public:
-			static JumpKeyWatch* Get()
-			{
-				static JumpKeyWatch s;
-				return &s;
-			}
-			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
-			{
-				auto* ue = RE::UserEvents::GetSingleton();
-				for (auto* e = a_event ? *a_event : nullptr; e && ue; e = e->next) {
-					if (e->GetEventType() != RE::INPUT_EVENT_TYPE::kButton) {
-						continue;
-					}
-					auto* b = e->AsButtonEvent();
-					if (b && b->IsDown() && b->QUserEvent() == ue->jump) {
-						g_jumpKeyMs.store(NowMs());
-					}
-				}
-				return RE::BSEventNotifyControl::kContinue;
-			}
-		};
 
 		// Dark Messiah pace for the player's current Skyrim movement mode (sprint > sneak > run > walk), times the
 		// player's SpeedMult so slows (frost, encumbrance spells) still work.
@@ -443,7 +398,10 @@ namespace Ashan::SlideFix
 			const auto* st = a_player->AsActorState();
 			float       speed = s.speedWalk;
 			a_mode = 3;
-			if (st && st->IsSprinting()) {
+			if (const int ov = Input::PaceOverride(); ov >= 0 && !Hull::IsCrouched()) {
+				a_mode = ov;
+				speed = ov == 0 ? s.speedSprint : ov == 1 ? s.speedSneak : ov == 2 ? s.speedRun : s.speedWalk;
+			} else if (st && st->IsSprinting()) {
 				speed = s.speedSprint, a_mode = 0;
 			} else if ((st && st->IsSneaking()) || Hull::IsCrouched()) {
 				speed = s.speedSneak, a_mode = 1;  // also while kept crouched under a low ceiling
@@ -456,6 +414,17 @@ namespace Ashan::SlideFix
 			}
 			return speed * mult;
 		}
+
+		float PlayerPace()
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			int   mode = 3;
+			return player ? WishSpeedFor(player, mode) : Settings::GetMovement().speedRun;
+		}
+
+		// 0.2.0 landing dip / camera: the last in-air vertical speed, read on the first on-ground step.
+		float g_lastAirVz{ 0.0f };
+		bool  g_wasInAir{ false };
 
 		// Source ground movement (gamemovement.cpp Friction + Accelerate, DM values), the single owner of the
 		// player's horizontal velocity on walkable ground. The game's on-ground handler (80106) has just asked
@@ -611,6 +580,22 @@ namespace Ashan::SlideFix
 			}
 			if (player) {
 				CheckJumpRefused(a_c, "on the ground", probe);
+				// Landing dip (Source fall punch): hard landings kick the view down; a spring brings it back.
+				if (g_wasInAir) {
+					g_wasInAir = false;
+					if (Settings::GetMovement().landingDip) {
+						if (const float kick = MoveMath::LandingKick(-g_lastAirVz, 0.35f, 420.0f); kick > 0.0f) {
+							CrouchCam::Kick(kick);
+						}
+					}
+				}
+				// A special move (mantle, ladder, rope, crouch slide) owns this step's velocity: the game's handler has
+				// run (state machine, animation), the ground rules below are skipped (I1: one owner).
+				if (CurrentState(a_c) == kStateOnGround &&
+					Moves::OnGround(a_c, probe.verdict != Ground::kUnknown && probe.walkable > 0 ? probe.walkableNormal : nullptr)) {
+					FallDamage::NoteOnGround(a_c);
+					return;
+				}
 			}
 
 			// Hover case: the game's ray (fired inside the handler above) found only steep ground under a
@@ -752,6 +737,17 @@ namespace Ashan::SlideFix
 					vx -= inputInto * nx;
 					vy -= inputInto * ny;
 				}
+				// 0.1.21: a steep face never adds height. Havok bends speed into the face along it, which also turns
+				// running speed into climb: a jump at the toe of the 60-degree ramp went 66-89 u up (apex 38; 0.1.20 lab
+				// 12:17:04-09, the "catapult"). Coming DOWN onto a face the bend is kept (a fast slide, no elevator); level
+				// or rising, the horizontal speed into the face is removed, so the face is a wall, not a launch ramp.
+				if (out.quad.m128_f32[2] >= 0.0f) {
+					const float into = vx * nx + vy * ny;
+					if (into < 0.0f) {
+						vx -= into * nx;
+						vy -= into * ny;
+					}
+				}
 				const float tx = -ny;
 				const float ty = nx;
 				const float across = vx * tx + vy * ty;
@@ -846,8 +842,8 @@ namespace Ashan::SlideFix
 			if (applies) {
 				SetSlideFriction(a_c, sliding);
 			}
-			if (player) {
-				CheckJumpRefused(a_c, "in the air", probe);
+			if (player && Input::PeekJumpTimingMs() > 0 && Input::NowMs() - Input::PeekJumpTimingMs() > 150) {
+				Input::ClearJumpTiming();  // a press in the air is not a jump attempt (mantle, ladder) - nothing to report
 			}
 			// The in-air handler snaps back to on-ground whenever Support is set; keep it (and jump) clear.
 			if (sliding) {
@@ -859,6 +855,15 @@ namespace Ashan::SlideFix
 			// The handler hands over to on-ground itself on landing (and runs that handler, which owns this step's
 			// velocity then): the air rules below only apply while the player is still in the air.
 			const bool stillInAir = a_c && CurrentState(a_c) == kStateInAir;
+			if (player && stillInAir) {
+				RE::hkVector4 vNow;
+				a_c->GetLinearVelocityImpl(vNow);
+				g_lastAirVz = vNow.quad.m128_f32[2] * kHavokToGame;
+				g_wasInAir = true;
+				if (Moves::InAir(a_c)) {
+					return;  // I1: a special move owns this step (ladder, rope, mantle)
+				}
+			}
 			// Source gravity: swap the handler's gravity term for ours (one value, rising and falling alike);
 			// everything else the handler did to the vertical velocity is kept.
 			if (ownGravity && stillInAir) {
@@ -889,6 +894,64 @@ namespace Ashan::SlideFix
 			if (applies) {
 				WatchForStall(a_c, sliding);
 			}
+		}
+
+		// Source step rule (0.1.21). Bethesda's step test (78310, called from the proxy's constraint callback 79130 for
+		// every steep contact) lets the hull step onto anything about step height (31 u) high - including the toe of a
+		// steep ramp, which it flattens into a step. That was the "invisible step up" on the ramp lips and the perch
+		// 17-23 u up the 60/70-degree faces (0.1.19 lab). Source's StepMove only keeps a step whose landing surface is
+		// walkable (normal.z >= 0.7). Invariant: the player steps up only onto walkable ground. The step is kept when
+		// a ray dropped just past the contact, from step height above the feet, lands on walkable ground (a stair
+		// tread, a ledge top); a steep landing (a ramp face) refuses it, and the game treats the contact as a wall.
+		using StepTest_t = bool (*)(RE::bhkCharacterController*, const RE::hkContactPoint*);
+		StepTest_t g_origStepTest{ nullptr };
+		std::atomic<int> g_stepsRefused{ 0 };
+
+		bool StepTestHook(RE::bhkCharacterController* a_c, const RE::hkContactPoint* a_cp)
+		{
+			const bool step = g_origStepTest(a_c, a_cp);
+			if (!step || !a_cp || !Settings::GetMovement().sourceStepRule) {
+				return step;
+			}
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || player->GetCharController() != a_c) {
+				return step;
+			}
+			auto* world = a_c->GetHavokWorld();
+			if (!world) {
+				return step;
+			}
+			const auto& p = a_cp->position.quad.m128_f32;          // havok units
+			const auto& n = a_cp->separatingNormal.quad.m128_f32;  // out of the obstacle, toward the player
+			const float hl = std::sqrt(n[0] * n[0] + n[1] * n[1]);
+			if (hl < 1e-4f) {
+				return step;
+			}
+			constexpr float k = 1.0f / kHavokToGame;
+			const float     ix = -n[0] / hl, iy = -n[1] / hl;  // horizontal, into the obstacle
+			const float     x = p[0] + ix * 4.0f * k, y = p[1] + iy * 4.0f * k;
+			const float     feet = player->GetPositionZ() * k;
+			const float     top = feet + a_c->unk30C + 2.0f * k;
+			RE::CFilter     filter;
+			a_c->GetCollisionFilterInfo(filter);
+			RE::bhkPickData pick{};
+			pick.rayInput.from = RE::hkVector4(x, y, top, 0.0f);
+			pick.rayInput.to = RE::hkVector4(x, y, feet - 2.0f * k, 0.0f);
+			pick.rayInput.filterInfo = filter;
+			world->PickObject(pick);
+			if (pick.pickFailed || !pick.rayOutput.HasHit()) {
+				return step;
+			}
+			const float nz = pick.rayOutput.normal.quad.m128_f32[2];
+			if (nz >= a_c->zNormal) {
+				return step;  // walkable landing: a real step
+			}
+			const int count = g_stepsRefused.fetch_add(1) + 1;
+			if (count <= 5 || count % 50 == 0) {
+				SKSE::log::info("step: refused onto a {:.0f}-degree face (Source: steps land on walkable ground only), {} refused so far",
+					std::acos((std::clamp)(nz, -1.0f, 1.0f)) * 57.29578f, count);
+			}
+			return false;
 		}
 
 		// Sprint jump: the player's JumpHandler::ProcessButton (ID 42423) refuses to jump while the sprinting bit
@@ -943,14 +1006,29 @@ namespace Ashan::SlideFix
 			const float gravityScale = (gWorld > 1.0f && gRise > 1.0f) ? gRise / gWorld : 1.0f;
 			const float saved = a_c->jumpHeight;
 			a_c->jumpHeight = saved * heightScale * gravityScale;
-			const std::int64_t key = g_jumpKeyMs.exchange(0);
-			const std::int64_t lag = key > 0 ? NowMs() - key : -1;
+			const std::int64_t key = Input::TakeJumpTimingMs();
+			const std::int64_t lag = key > 0 ? Input::NowMs() - key : -1;
 			SKSE::log::info("jump: apex {:.1f} u (vanilla {:.1f}), takeoff {:.0f} u/s, rising gravity {:.0f} u/s^2, {}",
 				saved * heightScale * kHavokToGame, saved * kHavokToGame,
 				std::sqrt(2.0f * gWorld * std::abs(a_c->jumpHeight) * kHavokToGame), gRise,
 				lag >= 0 && lag < 2000 ? std::format("takeoff {} ms after the Jump key", lag) : std::string("no recent Jump key"));
 			g_origJumping(a_state, a_c);
 			a_c->jumpHeight = saved;
+			// Bunny-hop cap (HL2-family PreventBunnyJumping): takeoff horizontal speed held to fBhopCap x the pace (never
+			// below run pace). No-surf rule: chained jumps can't build speed.
+			const auto& m = Settings::GetMovement();
+			if (m.bhopCap > 0.0f) {
+				const float pace = (std::max)(PlayerPace(), m.speedRun);
+				auto&       o = a_c->outVelocity.quad.m128_f32;
+				float       vx = o[0] * kHavokToGame, vy = o[1] * kHavokToGame;
+				const float before = std::sqrt(vx * vx + vy * vy);
+				MoveMath::BhopCap(vx, vy, pace, m.bhopCap);
+				if (std::sqrt(vx * vx + vy * vy) < before - 0.5f) {
+					SKSE::log::info("jump: bunny-hop cap {:.0f} -> {:.0f} u/s", before, std::sqrt(vx * vx + vy * vy));
+				}
+				o[0] = vx / kHavokToGame;
+				o[1] = vy / kHavokToGame;
+			}
 		}
 	}
 
@@ -988,12 +1066,25 @@ namespace Ashan::SlideFix
 
 	void Install()
 	{
+		Moves::SetPaceSource(PlayerPace);
 		REL::Relocation<std::uintptr_t> onGround{ RE::VTABLE_bhkCharacterStateOnGround[0] };
 		REL::Relocation<std::uintptr_t> inAir{ RE::VTABLE_bhkCharacterStateInAir[0] };
 		REL::Relocation<std::uintptr_t> jumping{ RE::VTABLE_bhkCharacterStateJumping[0] };
 		g_origOnGround = reinterpret_cast<Handler_t>(onGround.write_vfunc(kHandlerSlot, OnGroundHook));
 		g_origInAir = reinterpret_cast<Handler_t>(inAir.write_vfunc(kHandlerSlot, InAirHook));
 		g_origJumping = reinterpret_cast<Handler_t>(jumping.write_vfunc(kHandlerSlot, JumpingHook));
+		if (Settings::GetMovement().sourceStepRule) {
+			const REL::Relocation<std::uintptr_t> stepSite{ REL::ID(79130), 0x545 };
+			const REL::Relocation<std::uintptr_t> stepFn{ REL::ID(78310) };
+			const auto* sb = reinterpret_cast<const std::uint8_t*>(stepSite.address());
+			const bool  okStep = sb[0] == 0xE8 && stepSite.address() + 5 + *reinterpret_cast<const std::int32_t*>(stepSite.address() + 1) == stepFn.address();
+			if (okStep) {
+				g_origStepTest = reinterpret_cast<StepTest_t>(SKSE::GetTrampoline().write_call<5>(stepSite.address(), StepTestHook));
+				SKSE::log::info("step rule: Source (steps only onto walkable ground)");
+			} else {
+				SKSE::log::info("step rule: call site not as expected - left vanilla");
+			}
+		}
 		if (Settings::GetMovement().sprintJump) {
 			const REL::Relocation<std::uintptr_t> site{ REL::ID(42423), 0xFD };
 			const REL::Relocation<std::uintptr_t> stateBits{ REL::ID(38986) };
@@ -1020,9 +1111,6 @@ namespace Ashan::SlideFix
 
 	void InstallInputWatch()
 	{
-		if (auto* dm = RE::BSInputDeviceManager::GetSingleton()) {
-			dm->AddEventSink(JumpKeyWatch::Get());
-			SKSE::log::info("jump timing: watching the Jump key (takeoff delay logged with each jump)");
-		}
+		Input::Install();
 	}
 }

@@ -72,18 +72,52 @@ namespace Ashan::Settings
 		// Direct input (0.1.17): ground and air wish taken straight from the movement keys/stick and the player's
 		// heading (Source), not from Skyrim's locomotion graph, which smooths starts, stops and turns. 0 = graph wish.
 		bool  directInput{ true };
+		// Source step rule (0.1.21): the player only steps up onto walkable ground (Bethesda steps onto steep
+		// ramp toes too - the "invisible step" on ramp lips). 0 = Bethesda's step.
+		bool  sourceStepRule{ true };
 		float groundFriction{ 4.0f };
 		float groundAccel{ 10.0f };
 		float stopSpeed{ 89.0f };
 
-		// Dark Messiah speeds at player scale (server.dll defaults x 1.778): default pace hl2_walkspeed 100 = 178,
-		// slow (ALT) hl2_normspeed 60 = 107, sprint 180 = 320, crouch 50 = 89, backwards sv_backspeed 0.6.
-		// Skyrim's always-run = DM default pace, Skyrim walk = DM slow walk.
-		float speedRun{ 178.0f };
-		float speedWalk{ 107.0f };
-		float speedSprint{ 320.0f };
-		float speedSneak{ 89.0f };
+		// Speeds (0.2.0): halfway between Dark Messiah (x1.778: 178 / 107 / 320 / 89) and Half-Life 2 (338 / 267 / 569 / 113).
+		// Skyrim's always-run = default pace, Skyrim walk = slow walk. Backwards x sv_backspeed 0.6.
+		float speedRun{ 258.0f };
+		float speedWalk{ 187.0f };
+		float speedSprint{ 444.0f };
+		float speedSneak{ 101.0f };
 		float backSpeedMult{ 0.6f };
+
+		// ---- 0.2.0: the rest of Source / Dark Messiah movement ----
+		// Bunny-hop cap (HL2-family PreventBunnyJumping): at takeoff horizontal speed is held to this x the pace
+		// (never below run pace). 0 = off.
+		float bhopCap{ 1.1f };
+		// Duck-jump: crouching in the air pulls the feet up (Source FinishDuck: the head stays, the feet rise 64 u);
+		// standing up in the air lets the feet down again when there is room below.
+		bool duckJump{ true };
+		// Crouch slide: crouch at sprint speed on the ground = a low-friction slide (no boost; gravity along slopes).
+		bool  crouchSlide{ true };
+		float crouchSlideEnter{ 351.0f };   // horizontal speed needed to start one (run/sprint midpoint)
+		float crouchSlideFriction{ 0.6f };  // proportional, per second (Source ground friction is 4)
+		// Mantle (Dark Messiah): jump at a ledge and hold Jump + forward. Ledges 24..151 u above the feet (DM 85 HU);
+		// crouch mantle when there is 64..128 u of room on top.
+		bool  mantle{ true };
+		float mantleMinHeight{ 24.0f };
+		float mantleMaxHeight{ 151.0f };
+		float mantleRiseSpeed{ 420.0f };
+		float mantleForwardSpeed{ 220.0f };
+		// Ladders and ropes (Source LadderMove; climbable = static whose model path has "\climb\" or "ladder";
+		// "rope" in the name = rope). MAX_CLIMB_SPEED 200 HU = 356, jump-off 270 HU = 480.
+		bool  climb{ true };
+		float climbSpeed{ 356.0f };
+		float ladderJumpSpeed{ 480.0f };
+		// Source swimming (WaterMove) on top of Skyrim's swim state: look where you swim, Jump swims up, idle sinks slowly.
+		bool sourceSwim{ true };
+		// Camera: landing dip on hard landings (Source fall punch), stair smoothing (step-ups eased, ramps untouched).
+		bool landingDip{ true };
+		bool stairSmooth{ true };
+		// In-game autopilot (movement lab only): this key runs every movement test and logs PASS/FAIL. DirectX scan
+		// code; 0xCF = End (F9 is quickload).
+		std::uint32_t autopilotKey{ 0xCF };
 	};
 
 	void Load();
