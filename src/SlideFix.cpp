@@ -611,9 +611,14 @@ namespace Ashan::SlideFix
 		// outVelocity; that becomes the WISH. The player keeps the velocity they actually have and input may only
 		// add speed up to a tiny cap (30 HU/s = 53 u/s) - a jump is a commitment, as in Source / Dark Messiah.
 		// Vertical velocity (the game's gravity / jump) is left alone.
+		// What AirAccelerate added this step (havok units/s): the keys' push, kept apart from momentum so a slide can
+		// stop the keys pushing into a face without deleting the speed the player arrived with (0.1.19).
+		float g_airInput[2]{ 0.0f, 0.0f };
+
 		void AirAccelerate(RE::bhkCharacterController* a_c)
 		{
 			const auto& s = Settings::GetMovement();
+			g_airInput[0] = g_airInput[1] = 0.0f;
 			float       dt = a_c->stepInfo.deltaTime;
 			if (!(dt > 0.0f && dt < 0.1f)) {
 				dt = 1.0f / 60.0f;
@@ -647,6 +652,8 @@ namespace Ashan::SlideFix
 					const float accel = (std::min)(s.airAccel * wishSpeed * dt, addSpeed);
 					vx += accel * dirX;
 					vy += accel * dirY;
+					g_airInput[0] = accel * dirX;
+					g_airInput[1] = accel * dirY;
 				}
 			}
 			out.quad.m128_f32[0] = vx;
@@ -698,6 +705,15 @@ namespace Ashan::SlideFix
 			}
 		}
 
+		// 0.1.19: momentum is kept on contact. 0.1.1-0.1.18 removed ALL horizontal speed into the face and cut speed
+		// across it to 53 u/s at once, so landing on a steep ramp at 592 u/s left 57 (0.1.18 lab 11:35:15) and the slide
+		// started from rest - the "tiny elevator". Source keeps the speed and only bends it along the plane
+		// (ClipVelocity); Havok's proxy does that bend itself when it meets the face (maxSlope 90), so we leave momentum
+		// alone and only:
+		//  1. stop the KEYS pushing into the face: the into-face part of this step's air-control push is removed
+		//     (holding W at a slope still can't climb it, the 0.0.x "hold W to cheat Havok"),
+		//  2. no surfing (design decision): speed ACROSS the face above the air cap bleeds off at Source's ground
+		//     friction rate instead of vanishing, so a diagonal landing carries on briefly but can't be held.
 		void SlideClip(RE::bhkCharacterController* a_c, const float* a_faceNormal)
 		{
 			const auto& s = Settings::GetMovement();
@@ -709,25 +725,27 @@ namespace Ashan::SlideFix
 			const float* n = a_faceNormal ? a_faceNormal : a_c->surfaceInfo.surfaceNormal.quad.m128_f32;
 			const float nLen = std::sqrt(n[0] * n[0] + n[1] * n[1]);
 			if (nLen > 1e-4f) {
-				const float nx = n[0] / nLen;
+				const float nx = n[0] / nLen;  // horizontal, pointing down the face (out of it)
 				const float ny = n[1] / nLen;
-				const float into = vx * nx + vy * ny;  // < 0 = pushing into the face
-				if (into < 0.0f) {
-					vx -= into * nx;
-					vy -= into * ny;
+				const float inputInto = g_airInput[0] * nx + g_airInput[1] * ny;  // < 0 = keys pushing into the face
+				if (inputInto < 0.0f) {
+					vx -= inputInto * nx;
+					vy -= inputInto * ny;
 				}
-				// No surfing (design decision): speed ACROSS the face is capped at the air-control cap, so
-				// strafing (A/D) can't build momentum; speed down the face comes from gravity alone.
 				const float tx = -ny;
 				const float ty = nx;
 				const float across = vx * tx + vy * ty;
 				const float cap = s.airWishCap / kHavokToGame;
-				if (std::abs(across) > cap) {
-					const float excess = across - std::copysign(cap, across);
-					vx -= excess * tx;
-					vy -= excess * ty;
+				const float mag = std::abs(across);
+				if (mag > cap) {
+					const float control = (std::max)(mag, s.stopSpeed / kHavokToGame);
+					const float newMag = (std::max)(mag - control * s.groundFriction * StepTime(a_c), cap);
+					const float delta = std::copysign(newMag, across) - across;
+					vx += delta * tx;
+					vy += delta * ty;
 				}
 			}
+			g_airInput[0] = g_airInput[1] = 0.0f;
 
 			out.quad.m128_f32[0] = vx;
 			out.quad.m128_f32[1] = vy;
