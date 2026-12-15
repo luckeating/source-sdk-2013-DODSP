@@ -2,6 +2,7 @@
 
 #include "CrouchCam.h"
 #include "Input.h"
+#include "Moves.h"
 
 #include "Settings.h"
 
@@ -387,18 +388,28 @@ namespace Ashan::Hull
 		// Duck-jump (0.2.0, Source FinishDuck / FinishUnDuck): in the air the HEAD stays put - crouching pulls the feet
 		// up by the hull difference (the crouched hull then fills the upper part of the space the standing hull already
 		// had, so it always fits), standing up lets the feet down again if there is room below.
+		// Not on a ladder or rope: there crouch means "slide down", and the feet must not jump 64 u along the rope.
+		const auto mv = Moves::Current();
 		const bool inAir = a_c->context.currentState != RE::hkpCharacterStateType::kOnGround &&
-		                   a_c->context.currentState != RE::hkpCharacterStateType::kSwimming;
+		                   a_c->context.currentState != RE::hkpCharacterStateType::kSwimming && mv != Moves::Owner::kLadder &&
+		                   mv != Moves::Owner::kRope;
 		const float delta = 128.0f - s.crouchHeight;
+		// Only a crouch that pulled the feet up lets them down again (a crouch begun on the ground or a rope never moved them).
+		static bool s_shifted = false;
+		if (!g_crouch.crouched) {
+			s_shifted = false;
+		}
 		if (wantCrouch && !g_crouch.crouched) {
 			if (GoCrouched(a_c) && inAir && s.duckJump) {
 				ShiftFeet(a_c, delta);
+				s_shifted = true;
 				CrouchCam::SnapCrouched(true);
 				SKSE::log::info("duck-jump: crouched in the air, feet pulled up {:.0f} u", delta);
 			}
 		} else if (!wantCrouch && g_crouch.crouched) {
-			if (inAir && s.duckJump && RoomBelow(a_c, delta)) {
+			if (inAir && s.duckJump && s_shifted && RoomBelow(a_c, delta)) {
 				ShiftFeet(a_c, -delta);
+				s_shifted = false;
 				GoStanding();
 				CrouchCam::SnapCrouched(false);
 				SKSE::log::info("duck-jump: stood up in the air, feet let down {:.0f} u", delta);

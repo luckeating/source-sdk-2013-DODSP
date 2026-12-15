@@ -271,7 +271,7 @@ namespace Ashan::Autopilot
 					return std::abs(e.z - 112.0f) < 6.0f && e.crouched;
 				} });
 			// 11. Ladder.
-			v.push_back({ "ladder: climb to the top and step off", -800, 6170, 0, 0, -30, { Idle(0.4f), Phase{ .dur = 4.0f, .fwd = 1.0f } },
+			v.push_back({ "ladder: climb to the top and step off", -800, 6170, 0, 0, -30, { Idle(0.4f), Phase{ .dur = 2.1f, .fwd = 1.0f }, Idle(1.0f) },
 				[](const auto& a, std::string& o) {
 					const auto& e = Last(a);
 					o = std::format("ended at z {:.0f} (top 448), ladder {}", e.z, Saw(a, Moves::Owner::kLadder) ? "used" : "not used");
