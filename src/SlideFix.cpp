@@ -37,6 +37,7 @@ namespace Ashan::SlideFix
 		constexpr std::uint32_t kTryStep = 1u << 2;
 		constexpr std::uint32_t kNoFriction = 1u << 3;  // "has movement input": off = Bethesda grips walkable contacts (79130)
 		constexpr std::uint32_t kAllowJumpNoContact = 1u << 4;
+		constexpr std::uint32_t kStateOnGround = 0;
 		constexpr std::uint32_t kStateInAir = 2;
 		constexpr std::uint32_t kSliding = 1;
 		constexpr float         kHavokToGame = 69.99124f;
@@ -127,6 +128,8 @@ namespace Ashan::SlideFix
 			int    steep{ 0 };
 			float  steepNormal[3]{ 0.0f, 0.0f, 1.0f };     // averaged steep face normal (slide clip, ground wall clip)
 			float  walkableNormal[3]{ 0.0f, 0.0f, 1.0f };  // averaged walkable face normal (the ground plane we walk on)
+			float  walkDepth{ 1e9f };                       // nearest walkable hit below the feet (game units)
+			float  steepDepth{ 1e9f };                      // nearest steep hit below the feet
 		};
 
 		std::atomic<int> g_lastGround{ 0 };
@@ -203,9 +206,11 @@ namespace Ashan::SlideFix
 				if (walkable) {
 					++r.walkable;
 					wx += n[0], wy += n[1], wz += n[2];
+					r.walkDepth = (std::min)(r.walkDepth, depth);
 				} else {
 					++r.steep;
 					sx += n[0], sy += n[1], sz += n[2];
+					r.steepDepth = (std::min)(r.steepDepth, depth);
 				}
 			}
 			if (answered == 0) {
@@ -227,6 +232,15 @@ namespace Ashan::SlideFix
 				}
 			}
 			r.verdict = r.walkable > 0 ? Ground::kWalkable : (r.steep > 0 ? Ground::kSteep : Ground::kNone);
+			// 0.1.20: perched on a steep face. The step-height window above keeps a grounded player on walkable ground
+			// up to 31 u below - but if that floor is only "under" us through the window while a steep face holds the
+			// hull clearly higher, the player is resting ON the face, not standing on the floor. 0.1.19 lab
+			// (11:52:25-37): parked 17-23 u up the 60/70-degree toes, OnGround, speed 0, rays "walkable (15, 2 steep)";
+			// backing off dropped them those 17 u (the "invisible stair step"), and the game refused jumps there
+			// (its support was the steep face). Source's ground trace would hit the face first and slide them off.
+			if (r.verdict == Ground::kWalkable && r.walkDepth > kSlack && r.steep > 0 && r.steepDepth < r.walkDepth - kSlack) {
+				r.verdict = Ground::kSteep;
+			}
 			const int v = static_cast<int>(r.verdict);
 			if (g_lastGround.exchange(v) != v && r.verdict != Ground::kNone) {
 				SKSE::log::info("ground: {} (rays: {} walkable, {} steep)", r.verdict == Ground::kWalkable ? "walkable" : "steep only",
@@ -589,6 +603,12 @@ namespace Ashan::SlideFix
 				}
 			}
 			g_origOnGround(a_state, a_c);
+			// 0.1.20: on our ground, a jump is allowed (Source: on ground = can jump). The game only allows it when its
+			// own support contact is walkable, so standing on the floor with the hull's rim against a steep ramp's toe
+			// refused every jump (0.1.19 lab: "can-jump flag clear ... rays: walkable (15 walkable, 2 steep)").
+			if (player && probe.verdict == Ground::kWalkable && probe.walkDepth <= 6.0f && CurrentState(a_c) == kStateOnGround) {
+				Flags(a_c) |= kCanJump;
+			}
 			if (player) {
 				CheckJumpRefused(a_c, "on the ground", probe);
 			}
