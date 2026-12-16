@@ -51,5 +51,6 @@ namespace Ashan::Inv
 	bool                               PlaceFromEnd(const std::string& a_uid);
 	bool                               WouldAcceptPickup(RE::TESBoundObject* a_base, int a_count);
 	int                                FloatingOf(RE::FormID a_base);
+	int                                PlacedOf(RE::FormID a_base);  // units of this base sitting in the grid
 	std::string                        PlainKey(RE::FormID a_base);
 }

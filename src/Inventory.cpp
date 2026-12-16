@@ -933,9 +933,17 @@ namespace Ashan::Inv
 		if (changed) {
 			g_pushWanted = true;
 		}
-		const auto v = g_pack.Validate(g_needs);
-		if (!v.empty() && g_watchdogSeen.insert(v).second) {
-			SKSE::log::info("INVARIANT after '{}': {}", verb, v);
+		// Grid-only moves are checked at once. Verbs that change the game's inventory (equip, unequip, drop,
+		// use, beltuse) are checked by the Refresh watchdog instead, against a fresh snapshot: g_needs here
+		// is still the list from before the command, so checking now reports units the game already moved
+		// (uitest run 1: false "G1 missing" after equip and after drop).
+		const bool gridOnly = verb == "lift" || verb == "place" || verb == "settle" || verb == "settleall" ||
+		                      verb == "belt" || verb == "beltclear";
+		if (gridOnly) {
+			const auto v = g_pack.Validate(g_needs);
+			if (!v.empty() && g_watchdogSeen.insert(v).second) {
+				SKSE::log::info("INVARIANT after '{}': {}", verb, v);
+			}
 		}
 	}
 
@@ -1105,6 +1113,18 @@ namespace Ashan::Inv
 	}
 
 	bool WouldAcceptPickup(RE::TESBoundObject* a_base, int a_count) { return AllowPickupBase(a_base, a_count, nullptr); }
+
+	int PlacedOf(RE::FormID a_base)
+	{
+		std::scoped_lock l(g_lock);
+		int              n = 0;
+		for (const auto& p : g_pack.PlacedUnits()) {
+			if (const auto* v = FindVar(p.id.key); v && v->obj && v->obj->GetFormID() == a_base) {
+				++n;
+			}
+		}
+		return n;
+	}
 
 	int FloatingOf(RE::FormID a_base)
 	{

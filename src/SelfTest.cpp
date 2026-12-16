@@ -174,7 +174,10 @@ namespace Ashan::SelfTest
 								   return s && *s == g_spot ? 1 : -1;
 							   } });
 			g_steps.push_back({ "equip the sword from the pack", [] {
+								   // Relative to what the player already carries: they may own more swords (uitest run 1).
+								   static int before = 0;
 								   if (g_waitCount++ == 0) {
+									   before = Inv::PlacedOf(kSword);
 									   Inv::Command({ "equip", Inv::FirstUnitOf(kSword) });
 									   return 0;
 								   }
@@ -182,8 +185,9 @@ namespace Ashan::SelfTest
 									   return 0;
 								   }
 								   Inv::RefreshNow();
-								   g_note = "sword in hand";
-								   return Inv::FirstUnitOf(kSword).empty() && Invariants() ? 1 : -1;
+								   const int now = Inv::PlacedOf(kSword);
+								   g_note = std::format("sword in hand, swords in the pack {} -> {}", before, now);
+								   return now == before - 1 && Invariants() ? 1 : -1;
 							   } });
 			g_steps.push_back({ "equip the greatsword: the sword comes back to the cursor", [] {
 								   if (g_waitCount++ == 0) {
