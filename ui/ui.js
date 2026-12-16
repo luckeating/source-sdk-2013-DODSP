@@ -91,9 +91,17 @@
 	}
 
 	function renderGrid(st) {
-		var g = $('grid'), ghost = $('ghost');
+		var g = $('grid'), ghost = $('ghost'), cells = $('cells');
 		g.style.width = (st.w * CW) + 'px';
 		g.style.height = (st.h * CH) + 'px';
+		if (cells.dataset.size !== st.w + 'x' + st.h) {
+			cells.innerHTML = '';
+			for (var cy = 0; cy < st.h; cy++) for (var cx = 0; cx < st.w; cx++) {
+				var c = el('div', 'cell', cells);
+				c.style.left = (cx * CW) + 'px'; c.style.top = (cy * CH) + 'px'; c.style.width = CW + 'px'; c.style.height = CH + 'px';
+			}
+			cells.dataset.size = st.w + 'x' + st.h;
+		}
 		var old = g.querySelectorAll('.item');
 		for (var i = 0; i < old.length; i++) g.removeChild(old[i]);
 		for (var j = 0; j < st.items.length; j++) {

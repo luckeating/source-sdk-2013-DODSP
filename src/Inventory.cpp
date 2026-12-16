@@ -549,13 +549,15 @@ namespace Ashan::Inv
 			return true;
 		}
 
-		// Remove `a_n` of a variant (drop on the ground or use up). Never touches worn items (I2).
+		// Drop `a_n` of a variant on the ground. Never touches worn items (I2).
+		// Through RemoveItem(kDropping) - what the game's own DropObject does inside. Not CommonLib's
+		// Actor::DropObject: on 1.7 its wrapper passes the arguments shifted (0.3.2 crashed there, 'this' read as junk).
 		void Drop(const Variant& a_v, int a_n)
 		{
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			int   left = a_n;
 			if (const int k = (std::min)(left, a_v.plain); k > 0) {
-				player->DropObject(a_v.obj, nullptr, k);
+				player->RemoveItem(a_v.obj, k, RE::ITEM_REMOVE_REASON::kDropping, nullptr, nullptr);
 				left -= k;
 			}
 			for (const auto& [x, c] : a_v.lists) {
@@ -563,7 +565,7 @@ namespace Ashan::Inv
 					break;
 				}
 				const int k = (std::min)(left, c);
-				player->DropObject(a_v.obj, x, k);
+				player->RemoveItem(a_v.obj, k, RE::ITEM_REMOVE_REASON::kDropping, x, nullptr);
 				left -= k;
 			}
 		}
