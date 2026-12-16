@@ -53,5 +53,6 @@ namespace Ashan::Inv
 	bool                               WouldAcceptPickup(RE::TESBoundObject* a_base, int a_count);
 	int                                FloatingOf(RE::FormID a_base);
 	int                                PlacedOf(RE::FormID a_base);  // units of this base sitting in the grid
+	int                                WornOf(RE::FormID a_base);    // worn per the last snapshot (inventory entries, not the hand)
 	std::string                        PlainKey(RE::FormID a_base);
 }

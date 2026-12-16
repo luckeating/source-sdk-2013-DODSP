@@ -195,11 +195,12 @@ namespace Ashan::SelfTest
 								   // Starts from an empty right hand: equipping a sword over an identical one is a no-op
 								   // (uitest run 3: hand already held an Iron Sword, pack 2 -> 2). Finish() re-equips it.
 								   // Counted relative to what the player owns (uitest run 1).
-								   static int  before = 0;
+								   static int  before = 0, frames = 0;
 								   static bool sent = false;
 								   auto*       player = P();
 								   if (g_waitCount++ == 0) {
 									   sent = false;
+									   frames = 0;
 									   if (auto* f = player ? player->GetEquippedObject(false) : nullptr; f && f->As<RE::TESBoundObject>()) {
 										   RE::ActorEquipManager::GetSingleton()->UnequipObject(player, f->As<RE::TESBoundObject>());
 									   }
@@ -210,6 +211,9 @@ namespace Ashan::SelfTest
 										   return 0;  // hand not empty yet
 									   }
 									   Inv::RefreshNow();
+									   if (Inv::WornOf(kSword) != 0) {
+										   return 0;  // the inventory entries still say worn: the pack has not caught up
+									   }
 									   before = Inv::PlacedOf(kSword);
 									   Inv::Command({ "equip", Inv::FirstUnitOf(kSword) });
 									   sent = true;
@@ -218,10 +222,17 @@ namespace Ashan::SelfTest
 								   if (!RightIs(kSword)) {
 									   return 0;
 								   }
+								   // The hand updates a frame or more before the inventory entry is marked worn
+								   // (uitest runs 3-4: judged in that gap, "2 -> 2"). Wait for the pack to settle; the
+								   // step's timeout is the failure.
+								   ++frames;
 								   Inv::RefreshNow();
 								   const int now = Inv::PlacedOf(kSword);
-								   g_note = std::format("sword in hand, swords in the pack {} -> {}", before, now);
-								   return now == before - 1 && Invariants() ? 1 : -1;
+								   g_note = std::format("sword in hand, swords in the pack {} -> {} after {} frame(s)", before, now, frames);
+								   if (Inv::WornOf(kSword) != 1 || now != before - 1) {
+									   return 0;
+								   }
+								   return Invariants() ? 1 : -1;
 							   } });
 			g_steps.push_back({ "equip the greatsword: the sword comes back to the cursor", [] {
 								   if (g_waitCount++ == 0) {

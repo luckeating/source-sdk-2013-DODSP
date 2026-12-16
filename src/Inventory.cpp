@@ -1120,6 +1120,18 @@ namespace Ashan::Inv
 
 	bool WouldAcceptPickup(RE::TESBoundObject* a_base, int a_count) { return AllowPickupBase(a_base, a_count, nullptr); }
 
+	int WornOf(RE::FormID a_base)
+	{
+		std::scoped_lock l(g_lock);
+		int              n = 0;
+		for (const auto& [k, v] : g_snap.vars) {
+			if (v.obj && v.obj->GetFormID() == a_base) {
+				n += v.wornR + v.wornL;
+			}
+		}
+		return n;
+	}
+
 	int PlacedOf(RE::FormID a_base)
 	{
 		std::scoped_lock l(g_lock);
