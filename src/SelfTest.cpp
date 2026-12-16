@@ -377,7 +377,7 @@ namespace Ashan::SelfTest
 								   g_note = std::format("level {}, sword {} rank {}, {} points{}{}", s.level, s.value, s.rank, s.unspent, err.empty() ? "" : " - " + err, v.empty() ? "" : " - " + v);
 								   return err.empty() && v.empty() && s.created && s.level == 1 && s.value == 1 && s.rank == 0 && s.unspent == 0 ? 1 : -1;
 							   } });
-			g_steps.push_back({ "character: Skyrim's values follow the sheet (C6)", [] {
+			g_steps.push_back({ "character: Skyrim's values follow the sheet; armour adds to the gear's (C6)", [] {
 								   if (g_waitCount++ < 30) return 0;  // two applies
 								   const auto v = Char::Validate();
 								   g_note = v.empty() ? std::format("one-handed {:.0f}", Char::VanillaSkillFor("sword")) : v;
@@ -440,10 +440,13 @@ namespace Ashan::SelfTest
 								   return Char::Snap("sword").rank == 0 && g_note.starts_with("no:") ? 1 : -1;
 							   } });
 			g_steps.push_back({ "character: a hall teaches a new skill for gold", [] {
-								   Char::Command({ "char", "learn", "axe" });
-								   const auto s = Char::Snap("axe");
+								   // A skill the test Warrior did not pick at creation (it takes the first two it may learn:
+								   // Axe and Mace), and the answer must be a yes (uitest build 57 passed on "already learned").
+								   const auto before = Char::Snap("dagger");
+								   Char::Command({ "char", "learn", "dagger" });
+								   const auto s = Char::Snap("dagger");
 								   g_note = Char::LastResult();
-								   return s.value == 1 && s.rank == 0 ? 1 : -1;
+								   return before.value == 0 && s.value == 1 && s.rank == 0 && g_note.starts_with("ok:") ? 1 : -1;
 							   } });
 			g_steps.push_back({ "character: a class ceiling holds (Warrior never learns Fire Magic, C2)", [] {
 								   Char::Command({ "char", "learn", "fire" });

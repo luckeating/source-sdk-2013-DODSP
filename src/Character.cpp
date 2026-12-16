@@ -386,6 +386,7 @@ namespace Ashan::Char
 		State                g_backup;  // the real character while the self-test plays one
 		std::map<RE::ActorValue, float> g_avBackup;  // the player's values before the self-test (for a player with no character)
 		std::uint16_t        g_levelBackup = 0;
+		std::map<RE::ActorValue, float> g_backupAdded;  // the real character's shares while the test plays
 		bool                 g_hasBackup = false;
 		bool                 g_dirty = true;       // effects and page need refreshing
 		bool                 g_defsSent = false;
@@ -503,6 +504,39 @@ namespace Ashan::Char
 		}
 
 		// ---- Effects: the one writer of the Skyrim values the character owns (C6) -------------------------------------
+		// Two kinds of value. Most are the character's outright: Effects sets their base. A few the game recomputes
+		// itself every update (armour: the sum of the worn gear), so a base written there is overwritten at once
+		// (uitest 0.5.0 build 57: "C6 actor value 39 is 65.0, the character says 0.0"). For those Effects owns only
+		// its own share, added on top as a permanent modifier, remembered (and saved) so it is never added twice.
+		// That is also Might and Magic's rule: armour class = the gear's + the skill's.
+		constexpr RE::ActorValue kAdditive[] = { RE::ActorValue::kDamageResist };
+		bool IsAdditive(RE::ActorValue a_av)
+		{
+			for (const auto av : kAdditive) {
+				if (av == a_av) return true;
+			}
+			return false;
+		}
+		std::map<RE::ActorValue, float> g_added;  // our share of each additive value, as applied now
+
+		void AddShare(RE::PlayerCharacter* a_p, RE::ActorValue a_av, float a_want)
+		{
+			const float now = g_added.contains(a_av) ? g_added[a_av] : 0.0f;
+			if (std::abs(a_want - now) > 0.01f) {
+				a_p->AsActorValueOwner()->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, a_av, a_want - now);
+			}
+			g_added[a_av] = a_want;
+		}
+		void RemoveShares(RE::PlayerCharacter* a_p)
+		{
+			for (const auto& [av, v] : g_added) {
+				if (a_p && std::abs(v) > 0.01f) {
+					a_p->AsActorValueOwner()->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, av, -v);
+				}
+			}
+			g_added.clear();
+		}
+
 		struct Targets
 		{
 			std::map<RE::ActorValue, float> base;
@@ -733,7 +767,12 @@ namespace Ashan::Char
 			const auto t = Compute(p);
 			int        changed = 0;
 			for (const auto& [av, v] : t.base) {
-				if (std::abs(o->GetBaseActorValue(av) - v) > 0.01f) {
+				if (IsAdditive(av)) {
+					if (!g_added.contains(av) || std::abs(g_added[av] - v) > 0.01f) {
+						AddShare(p, av, v);
+						++changed;
+					}
+				} else if (std::abs(o->GetBaseActorValue(av) - v) > 0.01f) {
 					o->SetBaseActorValue(av, v);
 					++changed;
 				}
@@ -750,7 +789,7 @@ namespace Ashan::Char
 			}
 			++g_applies;
 			if (a_log || (changed && g_applies < 4)) {
-				SKSE::log::info("character: effects applied ({} values changed) - health {:.0f}, magicka {:.0f}, stamina {:.0f}, armour {:.0f}, one-handed {:.0f}, damage x{:.2f}, speed x{:.2f}",
+				SKSE::log::info("character: effects applied ({} values changed) - health {:.0f}, magicka {:.0f}, stamina {:.0f}, armour +{:.0f} over the gear, one-handed {:.0f}, damage x{:.2f}, speed x{:.2f}",
 					changed, t.base.at(RE::ActorValue::kHealth), t.base.at(RE::ActorValue::kMagicka), t.base.at(RE::ActorValue::kStamina),
 					t.base.at(RE::ActorValue::kDamageResist), t.base.at(RE::ActorValue::kOneHanded), t.base.at(RE::ActorValue::kAttackDamageMult),
 					t.base.at(RE::ActorValue::kWeaponSpeedMult));
@@ -794,6 +833,14 @@ namespace Ashan::Char
 				const auto t = Compute(p);
 				auto*      o = p->AsActorValueOwner();
 				for (const auto& [av, v] : t.base) {
+					if (IsAdditive(av)) {
+						const float mine = g_added.contains(av) ? g_added.at(av) : 0.0f;
+						if (std::abs(mine - v) > 0.5f) {
+							add(std::format("C6 our share of actor value {} is {:.1f}, the character says {:.1f}", static_cast<int>(av), mine, v));
+							break;
+						}
+						continue;
+					}
 					if (std::abs(o->GetBaseActorValue(av) - v) > 0.5f) {
 						add(std::format("C6 actor value {} is {:.1f}, the character says {:.1f}", static_cast<int>(av), o->GetBaseActorValue(av), v));
 						break;
@@ -1393,7 +1440,7 @@ namespace Ashan::Char
 	namespace
 	{
 		constexpr std::uint32_t kRec = 'CHR1';
-		constexpr std::uint32_t kRecVersion = 1;
+		constexpr std::uint32_t kRecVersion = 2;  // 2: + the shares added to game-owned values (g_added)
 	}
 
 	bool OwnsRecord(std::uint32_t a_type) { return a_type == kRec; }
@@ -1433,6 +1480,15 @@ namespace Ashan::Char
 		for (const auto id : s.questsPaid) {
 			a_s->WriteRecordData(id);
 		}
+		// The shares live in the game's own save (permanent modifiers); remember them so a load never adds them twice.
+		const auto& shares = g_hasBackup ? g_backupAdded : g_added;
+		const std::uint32_t na = static_cast<std::uint32_t>(shares.size());
+		a_s->WriteRecordData(na);
+		for (const auto& [av, v] : shares) {
+			const std::uint32_t id = static_cast<std::uint32_t>(av);
+			a_s->WriteRecordData(id);
+			a_s->WriteRecordData(v);
+		}
 	}
 
 	void BeginLoad()
@@ -1440,12 +1496,13 @@ namespace Ashan::Char
 		std::scoped_lock l(g_lock);
 		ResetState(g_s);
 		g_hasBackup = false;
+		g_added.clear();
 	}
 
 	void LoadRecord(SKSE::SerializationInterface* a_s, std::uint32_t a_type, std::uint32_t a_version, std::uint32_t)
 	{
 		std::scoped_lock l(g_lock);
-		if (a_type != kRec || a_version != kRecVersion) {
+		if (a_type != kRec || a_version < 1 || a_version > kRecVersion) {
 			return;
 		}
 		State         s;
@@ -1495,6 +1552,18 @@ namespace Ashan::Char
 				s.questsPaid.insert(nid);
 			}
 		}
+		g_added.clear();
+		if (a_version >= 2) {
+			std::uint32_t na = 0;
+			a_s->ReadRecordData(na);
+			for (std::uint32_t i = 0; i < na && i < 64; ++i) {
+				std::uint32_t id = 0;
+				float         v = 0.0f;
+				a_s->ReadRecordData(id);
+				a_s->ReadRecordData(v);
+				g_added[static_cast<RE::ActorValue>(id)] = v;
+			}
+		}
 		s.created = created != 0;
 		g_s = std::move(s);
 	}
@@ -1514,6 +1583,7 @@ namespace Ashan::Char
 		std::scoped_lock l(g_lock);
 		ResetState(g_s);
 		g_hasBackup = false;
+		g_added.clear();  // the actor is reset by the game; a load brings the shares back from CHR1
 		g_questChecks.clear();
 		g_dirty = true;
 		SetSkillXPOff(false);
@@ -1617,12 +1687,15 @@ namespace Ashan::Char
 		g_avBackup.clear();
 		if (auto* p = RE::PlayerCharacter::GetSingleton(); p && p->Is3DLoaded()) {
 			for (const auto& [av, v] : Compute(p).base) {
-				g_avBackup[av] = p->AsActorValueOwner()->GetBaseActorValue(av);
+				if (!IsAdditive(av)) {  // the game rebuilds those itself
+					g_avBackup[av] = p->AsActorValueOwner()->GetBaseActorValue(av);
+				}
 			}
 			if (auto* npc = p->GetActorBase()) {
 				g_levelBackup = npc->actorData.level;
 			}
 		}
+		g_backupAdded = g_added;  // the shares stay applied; the test character's Apply adjusts them from here
 		ResetState(g_s);
 		g_dirty = true;
 	}
@@ -1639,8 +1712,9 @@ namespace Ashan::Char
 		g_reported.clear();
 		SetSkillXPOff(g_s.created);
 		if (g_s.created) {
-			Apply(true);
+			Apply(true);  // moves each share from the test character's back to the real one's
 		} else if (auto* p = RE::PlayerCharacter::GetSingleton()) {
+			RemoveShares(p);  // no character of their own: take the test character's shares off again
 			// No character of their own yet: give back exactly the values the player had before the test.
 			for (const auto& [av, v] : g_avBackup) {
 				p->AsActorValueOwner()->SetBaseActorValue(av, v);
