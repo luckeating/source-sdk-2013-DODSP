@@ -69,13 +69,45 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 
 /* ---------------- inventory panel ---------------- */
 #panel { position: absolute; right: 16px; top: 16px; bottom: 16px; width: 860px; display: flex; flex-direction: column; gap: 8px; padding: 2px 6px; }
-#top { display: flex; gap: 16px; align-items: flex-start; }
-#portrait { position: relative; width: 130px; height: 200px; }
+.page { display: flex; flex-direction: column; gap: 8px; }
+.page.hidden { display: none; }
+/* Engraved band (tabs): text in a thin band; the open page is gold with the frame's own centre knot under it. */
+#tabs { position: relative; flex: none; height: 40px; margin: 0 4px 4px; display: flex; justify-content: center; align-items: center;
+	border-top: 1px solid #57524a; border-bottom: 1px solid #57524a; background: linear-gradient(#0e0d0c, #171513 50%, #0e0d0c); box-shadow: inset 0 0 0 1px #000; }
+.tab { position: relative; padding: 0 26px; font-family: Cinzel, serif; font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #9d978a; }
+.tab + .tab::before { content: ""; position: absolute; left: -3px; top: 50%; width: 5px; height: 5px; margin-top: -3px; background: #57524a; transform: rotate(45deg); }
+.tab:hover { color: #d8d2c4; }
+.tab.on { color: #f3dc8e; text-shadow: 0 0 8px rgba(243, 220, 142, .45); }
+.tab.on::after { content: ""; position: absolute; left: 50%; bottom: -21px; width: 44px; height: 32px; margin-left: -22px;
+	background: url(../art/frame/t2.png) 0 0 / 100% 100% no-repeat; }
+.tab.dim, .tab.dim:hover { color: #5f5a51; }
+#pageChar { padding: 10px 40px 0; }
+#pageChar .chead { display: flex; justify-content: space-between; align-items: baseline; }
+#cName { font-family: Cinzel, serif; font-size: 22px; color: #e6e2d6; }
+#cLevel { font-family: Cinzel, serif; font-size: 16px; color: #e9d38c; letter-spacing: 1px; }
+#cxp .bar { height: 9px; }
+#cPoints { font-size: 14px; color: #f3dc8e; }
+.ccols { display: flex; gap: 60px; margin-top: 6px; }
+.csec { flex: 1; }
+.ctitle { font-family: Cinzel, serif; font-size: 14px; letter-spacing: 2px; text-transform: uppercase; color: #e9d38c; margin: 14px 0 4px; padding-bottom: 3px; border-bottom: 1px solid #3a3731; }
+.row { display: flex; justify-content: space-between; padding: 3px 2px; font-size: 15px; color: #a39f95; border-bottom: 1px solid #1d1b18; }
+.row b { font-weight: 500; color: #e6e2d6; }
+.cnote { margin-top: 24px; font-size: 13px; color: #6d675c; font-style: italic; }
+#top { display: flex; gap: 0; align-items: flex-start; }
+#portrait { position: relative; width: 130px; height: 214px; flex: none; }
 #portraitSlot { position: absolute; left: 14px; top: 28px; width: 88px; height: 88px; border-radius: 50%; background: #151515; }
 #portrait img { position: absolute; left: 0; top: 0; width: 130px; height: 148px; }
 #pname { position: absolute; top: 152px; left: 0; width: 130px; font-family: Cinzel, serif; font-size: 18px; text-align: center; white-space: nowrap; overflow: hidden; }
-#plevel { position: absolute; top: 176px; left: 0; width: 130px; font-size: 13px; color: #a39f95; text-align: center; }
-#equip { display: flex; gap: 8px; width: 340px; justify-content: space-around; }
+#plevel { position: absolute; top: 176px; left: 0; width: 130px; font-size: 13px; color: #a39f95; text-align: center; white-space: nowrap; }
+/* Points waiting to be spent: a small gold badge beside the level; it opens the Character tab. */
+#lvlup { display: inline-block; margin-left: 6px; min-width: 14px; height: 18px; line-height: 18px; padding: 0 5px; border-radius: 9px;
+	font-family: Cinzel, serif; font-size: 12px; font-weight: 700; color: #1a1206; background: linear-gradient(#f3dc8e, #c59a45);
+	box-shadow: 0 0 8px rgba(243, 220, 142, .8); vertical-align: 1px; }
+#xp { position: absolute; top: 196px; left: 4px; width: 122px; }
+.bar { height: 7px; background: #0b0a09; border: 1px solid #4a463e; box-shadow: inset 0 1px 2px #000; }
+.bar .fill { height: 100%; width: 0; background: linear-gradient(#f3dc8e, #b48a3a); box-shadow: 0 0 4px rgba(233, 211, 140, .6); }
+#xp .txt, #cxp .txt { font-size: 11px; color: #a39f95; text-align: center; margin-top: 2px; }
+#equip { display: flex; gap: 54px; flex: 1; justify-content: center; padding-right: 10px; }
 .eqcol { display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .eqwrap { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .eqwrap span { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; }
@@ -87,16 +119,10 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 .slot.target { outline: 1px solid #e9d38c; }
 .slot.bad { outline: 1px solid #b8433d; }
 .slot .c { position: absolute; right: 2px; bottom: 0; font-size: 12px; text-shadow: 0 0 3px #000; }
-#stats { width: 252px; display: flex; flex-direction: column; }
-#statsRow { position: relative; width: 252px; height: 80px; }
-#statsRow img { position: absolute; left: 0; top: 0; width: 252px; height: 80px; }
-#statsTop { position: relative; width: 252px; height: 98px; }
-#statsTop img { position: absolute; left: 0; top: 0; width: 252px; height: 98px; }
-/* The four value boxes of DM's equipment panel sit over the four icons of the panel below. */
-#statVals { position: absolute; left: 23px; right: 23px; top: 8px; height: 50px; display: flex; gap: 3px; text-align: center; font-family: Cinzel, serif; font-size: 18px; align-items: center; }
-#statVals span { flex: 1; text-shadow: 0 0 4px #000; }
-#other { margin-top: 6px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; }
-#otherList { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }
+.slotres { box-sizing: border-box; border: 1px dashed #5a554b; background: rgba(0, 0, 0, .35); opacity: .6; }
+.eqwrap.reserved span { color: #6d675c; }
+#other { margin-top: 10px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; text-align: center; }
+#otherList { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; justify-content: center; }
 #otherList .mini { width: 36px; height: 32px; }
 
 #packHead { display: flex; justify-content: space-between; align-items: baseline; padding: 0 6px; }
@@ -127,14 +153,20 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 .mini img { width: 100%; height: 100%; object-fit: contain; }
 #panelBottom { flex: 1; }
 
-/* Tooltip: in the game half, left of the panel */
-#tooltip { position: absolute; width: 310px; padding: 2px 6px; pointer-events: none; }
-#tipBody { display: flex; flex-direction: column; gap: 3px; }
-#tooltip .tn { font-family: Cinzel, serif; font-weight: 700; font-size: 18px; color: #e9d38c; }
-#tooltip .tt { font-size: 14px; color: #a39f95; }
-#tooltip .tl { font-size: 15px; margin-top: 2px; }
-#tooltip .te { font-size: 15px; color: #8fb3ff; }
-#tooltip .th { font-size: 13px; color: #a39f95; margin-top: 4px; }
+/* Item box: pinned beside the hovered item (Diablo 2 style); the worn item's box opens further out to compare. */
+#tooltip, #tipWorn { position: absolute; width: 310px; padding: 2px 6px; pointer-events: none; }
+#tipBody, #tipWornBody { display: flex; flex-direction: column; gap: 3px; }
+#tooltip .tn, #tipWorn .tn { font-family: Cinzel, serif; font-weight: 700; font-size: 18px; color: #e9d38c; }
+#tooltip .tt, #tipWorn .tt { font-size: 14px; color: #a39f95; }
+#tooltip .tl, #tipWorn .tl { font-size: 15px; margin-top: 2px; }
+#tooltip .te, #tipWorn .te { font-size: 15px; color: #8fb3ff; }
+#tooltip .th, #tipWorn .th { font-size: 13px; color: #a39f95; margin-top: 4px; }
+.d { margin-left: 8px; font-weight: 700; }
+.d.up { color: #8bc96f; }
+.d.down { color: #d0614f; }
+.d.same { color: #77726a; font-weight: 400; }
+.tc { font-size: 13px; color: #8bc96f; margin-top: 2px; }
+#tipWorn .wornLabel { font-family: Cinzel, serif; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #77726a; }
 
 /* Held item and cursor */
 #held { position: absolute; pointer-events: none; opacity: .92; }

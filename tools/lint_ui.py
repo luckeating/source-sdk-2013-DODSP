@@ -6,6 +6,8 @@ U1: no tiled border-image (round / repeat / space). Ultralight 1.3 paints those 
 U2: every image background must say no-repeat in the same rule (CSS) or the same assignment (JS).
     Ultralight lays repeated tiles from the wrong origin, so a tile seam runs through the box
     (build #45 + frame fix: a cross through every empty equipment slot).
+U3: every element the page script looks up by id ($('x')) exists in index.html (or is made by the script).
+    A missing one throws in the middle of a render and the rest of the screen stops updating.
 """
 import os, re, sys
 
@@ -31,6 +33,12 @@ for dirpath, _, files in os.walk(root):
             for n, line in enumerate(open(path, encoding='utf-8'), 1):
                 if re.search(r'\.style\.background\s*=.*url\(', line) and 'no-repeat' not in line:
                     bad.append('%s:%d: U2 image background without no-repeat: %s' % (os.path.relpath(path, root), n, line.strip()))
+js_p, html_p = os.path.join(root, 'ui.js'), os.path.join(root, 'index.html')
+if os.path.exists(js_p) and os.path.exists(html_p):
+    js, html = open(js_p, encoding='utf-8').read(), open(html_p, encoding='utf-8').read()
+    have = set(re.findall(r'id="([^"]+)"', html)) | set(re.findall(r"\.id = '([^']+)'", js))
+    for i in sorted(set(re.findall(r"\$\('([A-Za-z0-9_]+)'\)", js)) - have):
+        bad.append("ui.js: U3 $('%s') has no element with that id in index.html" % i)
 for b in bad: print(b)
 print('lint_ui: %d problem(s)' % len(bad))
 sys.exit(1 if bad else 0)

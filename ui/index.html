@@ -17,41 +17,79 @@
 </div>
 
 <div id="panel" class="dmpanel hidden">
-	<div id="top">
-		<div id="portrait">
-			<div id="portraitSlot" title="Portrait (coming later)"></div>
-			<img src="../art/portrait_ring.png" alt="">
-			<div id="pname"></div>
-			<div id="plevel"></div>
-		</div>
-		<div id="equip">
-			<div class="eqcol" style="padding-top:26px">
-				<div class="eqwrap"><div class="slot" data-slot="main" style="width:60px;height:132px" data-ghost="../art/cs_ghost_weapon.png"></div><span>Main hand</span></div>
-				<div class="eqwrap"><div class="slot" data-slot="hands" style="width:52px;height:46px"></div><span>Hands</span></div>
-			</div>
-			<div class="eqcol" style="gap:4px">
-				<div class="eqwrap"><div class="slot" data-slot="head" style="width:56px;height:48px"></div><span>Head</span></div>
-				<div class="eqwrap"><div class="slot" data-slot="amulet" style="width:44px;height:38px"></div><span>Amulet</span></div>
-				<div class="eqwrap"><div class="slot" data-slot="body" style="width:84px;height:90px" data-ghost="../art/cs_ghost_armor.png"></div><span>Body</span></div>
-				<div class="eqwrap"><div class="slot" data-slot="feet" style="width:52px;height:46px"></div><span>Feet</span></div>
-			</div>
-			<div class="eqcol" style="padding-top:26px">
-				<div class="eqwrap"><div class="slot" data-slot="off" style="width:68px;height:72px" data-ghost="../art/cs_ghost_shield.png"></div><span>Off hand</span></div>
-				<div class="eqwrap"><div class="slot" data-slot="ring" style="width:48px;height:42px" data-ghost="../art/cs_ghost_ring.png"></div><span>Ring</span></div>
-				<div class="eqwrap"><div class="slot" data-slot="ammo" style="width:44px;height:64px"></div><span>Ammo</span></div>
-			</div>
-		</div>
-		<div id="stats">
-			<div id="statsTop"><img src="../art/cs_equipment_panel.png" alt="">
-				<div id="statVals"><span id="sHealth" title="Health">-</span><span id="sMana" title="Mana">-</span><span id="sDamage" title="Damage">-</span><span id="sArmour" title="Armour">-</span></div>
-			</div>
-			<div id="statsRow"><img src="../art/cs_resultant_panel.png" alt=""></div>
-			<div id="other" class="hidden"><span>Also worn</span><div id="otherList"></div></div>
-		</div>
+	<!-- Engraved band: one panel, several pages. Spells / Journal / Map are placeholders until they are built. -->
+	<div id="tabs">
+		<div class="tab on" data-tab="pack">Pack</div>
+		<div class="tab" data-tab="char">Character</div>
+		<div class="tab dim" data-tab="spells" title="Coming with the magic rework">Spells</div>
+		<div class="tab dim" data-tab="journal" title="Coming later">Journal</div>
+		<div class="tab dim" data-tab="map" title="Coming later">Map</div>
 	</div>
-	<div id="packHead"><span class="title">PACK</span><span class="info">Gold <b id="gold">0</b> · <span id="gsize">13 × 7</span> · drag onto the world to drop</span></div>
-	<div id="gridWrap"><div id="gridBox"><div id="gridFrame"></div><div id="grid"><div id="cells"></div><div id="ghost" class="hidden"></div></div></div></div>
-	<div id="overflow" class="hidden"><span>No room for these - make space, or drop them</span><div id="overflowList"></div></div>
+
+	<div id="pagePack" class="page">
+		<div id="top">
+			<div id="portrait">
+				<div id="portraitSlot" title="Portrait (coming later)"></div>
+				<img src="../art/portrait_ring.png" alt="">
+				<div id="pname"></div>
+				<div id="plevel"><span id="plevelText"></span><span id="lvlup" class="hidden"></span></div>
+				<div id="xp"><div class="bar"><div class="fill"></div></div><div class="txt"></div></div>
+			</div>
+			<div id="equip">
+				<div class="eqcol" style="padding-top:26px">
+					<div class="eqwrap"><div class="slot" data-slot="main" style="width:60px;height:132px" data-ghost="../art/cs_ghost_weapon.png"></div><span>Main hand</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="hands" style="width:52px;height:46px"></div><span>Hands</span></div>
+				</div>
+				<div class="eqcol" style="gap:4px">
+					<div class="eqwrap"><div class="slot" data-slot="head" style="width:56px;height:48px"></div><span>Head</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="amulet" style="width:44px;height:38px"></div><span>Amulet</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="body" style="width:84px;height:90px" data-ghost="../art/cs_ghost_armor.png"></div><span>Body</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="feet" style="width:52px;height:46px"></div><span>Feet</span></div>
+				</div>
+				<div class="eqcol" style="padding-top:26px">
+					<div class="eqwrap"><div class="slot" data-slot="off" style="width:68px;height:72px" data-ghost="../art/cs_ghost_shield.png"></div><span>Off hand</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="ring" style="width:48px;height:42px" data-ghost="../art/cs_ghost_ring.png"></div><span>Ring</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="ammo" style="width:44px;height:64px"></div><span>Ammo</span></div>
+				</div>
+				<!-- Room kept for the spell book slot (magic rework). Not a slot yet: nothing can be put here. -->
+				<div class="eqcol" style="padding-top:26px">
+					<div class="eqwrap reserved" title="Spell book (coming with the magic rework)"><div class="slotres" style="width:56px;height:68px"></div><span>Book</span></div>
+					<div id="other" class="hidden"><span>Also worn</span><div id="otherList"></div></div>
+				</div>
+			</div>
+		</div>
+		<div id="packHead"><span class="title">PACK</span><span class="info">Gold <b id="gold">0</b> · <span id="gsize">13 × 7</span> · drag onto the world to drop</span></div>
+		<div id="gridWrap"><div id="gridBox"><div id="gridFrame"></div><div id="grid"><div id="cells"></div><div id="ghost" class="hidden"></div></div></div></div>
+		<div id="overflow" class="hidden"><span>No room for these - make space, or drop them</span><div id="overflowList"></div></div>
+	</div>
+
+	<!-- Character: the numbers that used to sit in the Pack's top right. The skill book joins it with the levelling rework. -->
+	<div id="pageChar" class="page hidden">
+		<div class="chead"><span id="cName"></span><span id="cLevel"></span></div>
+		<div id="cxp"><div class="bar"><div class="fill"></div></div><div class="txt"></div></div>
+		<div id="cPoints" class="hidden"></div>
+		<div class="ccols">
+			<div class="csec">
+				<div class="ctitle">Vitals</div>
+				<div class="row"><span>Health</span><b id="cHealth">-</b></div>
+				<div class="row"><span>Magicka</span><b id="cMagicka">-</b></div>
+				<div class="row"><span>Stamina</span><b id="cStamina">-</b></div>
+				<div class="ctitle">Combat</div>
+				<div class="row"><span>Weapon damage</span><b id="cDamage">-</b></div>
+				<div class="row"><span>Armour rating</span><b id="cArmour">-</b></div>
+			</div>
+			<div class="csec">
+				<div class="ctitle">Resistances</div>
+				<div class="row"><span>Fire</span><b id="cFire">-</b></div>
+				<div class="row"><span>Frost</span><b id="cFrost">-</b></div>
+				<div class="row"><span>Shock</span><b id="cShock">-</b></div>
+				<div class="row"><span>Magic</span><b id="cMagic">-</b></div>
+				<div class="row"><span>Poison</span><b id="cPoison">-</b></div>
+				<div class="row"><span>Disease</span><b id="cDisease">-</b></div>
+			</div>
+		</div>
+		<div class="cnote">Skills and spending points arrive with the levelling rework.</div>
+	</div>
 	<div id="panelBottom"></div>
 </div>
 
@@ -77,6 +115,7 @@
 </div>
 
 <div id="tooltip" class="dmpanel dmsmall hidden"><div id="tipBody"></div></div>
+<div id="tipWorn" class="dmpanel dmsmall hidden"><div class="wornLabel">Worn</div><div id="tipWornBody"></div></div>
 <div id="held" class="hidden"><img alt=""><span class="count"></span></div>
 <div id="cursor" class="hidden"></div>
 

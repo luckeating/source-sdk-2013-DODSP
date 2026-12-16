@@ -131,6 +131,8 @@ namespace Ashan::Settings
 				{ "bStandStillInInventory", flag(u.standStillInInventory) },
 				{ "fCursorSpeed", num(u.cursorSpeed) },
 				{ "bHideVanillaHud", flag(u.hideVanillaHud) },
+				{ "fTooltipDelay", num(u.tooltipDelay) },
+				{ "fCompareDelay", num(u.compareDelay) },
 				{ "iSelfTestKey", [&u](const std::string& a_value) {
 					 try {
 						 u.selfTestKey = static_cast<std::uint32_t>(std::stoul(a_value, nullptr, 0));
@@ -233,9 +235,11 @@ namespace Ashan::Settings
 		u.gridWidth = (std::clamp)(u.gridWidth, 4, 30);
 		u.gridHeight = (std::clamp)(u.gridHeight, 3, 20);
 		u.cursorSpeed = (std::clamp)(u.cursorSpeed, 0.1f, 10.0f);
-		SKSE::log::info("settings: [UI] bEnable = {}, grid {} x {}, bGridCarryRule = {}, bKeysTakeSpace = {}, bStandStillInInventory = {}, fCursorSpeed = {:.2f}, bHideVanillaHud = {}, iSelfTestKey = 0x{:X}",
+		u.tooltipDelay = (std::clamp)(u.tooltipDelay, 0.0f, 3.0f);
+		u.compareDelay = (std::clamp)(u.compareDelay, 0.0f, 10.0f);
+		SKSE::log::info("settings: [UI] bEnable = {}, grid {} x {}, bGridCarryRule = {}, bKeysTakeSpace = {}, bStandStillInInventory = {}, fCursorSpeed = {:.2f}, bHideVanillaHud = {}, iSelfTestKey = 0x{:X}, fTooltipDelay = {:.2f}, fCompareDelay = {:.2f}",
 			u.enable ? 1 : 0, u.gridWidth, u.gridHeight, u.gridCarryRule ? 1 : 0, u.keysTakeSpace ? 1 : 0, u.standStillInInventory ? 1 : 0,
-			u.cursorSpeed, u.hideVanillaHud ? 1 : 0, u.selfTestKey);
+			u.cursorSpeed, u.hideVanillaHud ? 1 : 0, u.selfTestKey, u.tooltipDelay, u.compareDelay);
 	}
 
 	const Movement& GetMovement() { return g_movement; }

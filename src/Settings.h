@@ -145,6 +145,10 @@ namespace Ashan::Settings
 		// UI autopilot (movement lab only): fills the pack with test items, moves/equips/drops them through the same
 		// commands the page uses, checks nothing is lost or duplicated, then removes its test items. 0xD2 = Insert.
 		std::uint32_t selfTestKey{ 0xD2 };
+		// Item box: seconds before the first box opens (then it follows item to item at once), and seconds on one
+		// item before the worn item's full box opens beside it for comparison (Shift shows it at once).
+		float tooltipDelay{ 0.15f };
+		float compareDelay{ 0.8f };
 	};
 
 	void Load();

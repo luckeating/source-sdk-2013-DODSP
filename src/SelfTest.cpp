@@ -169,6 +169,45 @@ namespace Ashan::SelfTest
 								   return drawn == static_cast<unsigned long>(s.placed) ? 1 : -1;
 							   },
 				6.0f });
+			g_steps.push_back({ "tabs: Character opens and Pack comes back", [] {
+								   // The page reports the open tab only if exactly that page is showing ("mismatch" otherwise).
+								   static int phase = 0;
+								   if (g_waitCount++ == 0) {
+									   phase = 0;
+									   g_pageReport.clear();
+									   Overlay::PostScript("window.AshanUI && (AshanUI.setTab('char'), AshanUI.selfCheck());");
+									   return 0;
+								   }
+								   std::vector<std::string> f;
+								   for (std::size_t a = 0, b; a <= g_pageReport.size(); a = b + 1) {
+									   b = g_pageReport.find('|', a);
+									   if (b == std::string::npos) b = g_pageReport.size();
+									   f.push_back(g_pageReport.substr(a, b - a));
+								   }
+								   if (f.size() < 6) {
+									   if (g_waitCount % 10 == 0) {
+										   Overlay::PostScript(phase == 0 ? "window.AshanUI && (AshanUI.setTab('char'), AshanUI.selfCheck());"
+																		  : "window.AshanUI && (AshanUI.setTab('pack'), AshanUI.selfCheck());");
+									   }
+									   return 0;
+								   }
+								   const auto tab = f[5];
+								   g_pageReport.clear();
+								   if (phase == 0) {
+									   if (tab != "char") {
+										   g_note = "Character tab: page shows '" + tab + "'";
+										   return -1;
+									   }
+									   phase = 1;
+									   Overlay::PostScript("window.AshanUI && (AshanUI.setTab('pack'), AshanUI.selfCheck());");
+									   return 0;
+								   }
+								   const auto s = Inv::GetStats();
+								   const auto drawn = std::strtoul(f[2].c_str(), nullptr, 10);
+								   g_note = std::format("back on '{}', page drew {} of {}", tab, drawn, s.placed);
+								   return tab == "pack" && drawn == static_cast<unsigned long>(s.placed) ? 1 : -1;
+							   },
+				6.0f });
 			g_steps.push_back({ "lift + place a dagger in the far corner", [] {
 								   g_uid = Inv::FirstUnitOf(kDagger);
 								   Inv::Command({ "lift", g_uid });

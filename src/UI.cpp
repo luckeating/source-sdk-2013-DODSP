@@ -72,8 +72,9 @@ namespace Ashan::UI
 		void PushConfig()
 		{
 			const auto& u = Settings::GetUI();
-			Overlay::PostScript(std::format("window.AshanUI && AshanUI.config({{\"gridW\":{},\"gridH\":{},\"open\":{},\"version\":\"{}\"}});", u.gridWidth,
-				u.gridHeight, g_open.load() ? "true" : "false", std::format("{}", SKSE::GetPluginVersion())), "config");
+			Overlay::PostScript(std::format("window.AshanUI && AshanUI.config({{\"gridW\":{},\"gridH\":{},\"open\":{},\"version\":\"{}\",\"tipDelay\":{},\"cmpDelay\":{}}});",
+				u.gridWidth, u.gridHeight, g_open.load() ? "true" : "false", std::format("{}", SKSE::GetPluginVersion()),
+				static_cast<int>(u.tooltipDelay * 1000.0f), static_cast<int>(u.compareDelay * 1000.0f)), "config");
 		}
 
 		void RunPageCommands()
@@ -224,6 +225,10 @@ namespace Ashan::UI
 					return false;
 				}
 				if (dev == RE::INPUT_DEVICE::kKeyboard) {
+					if ((code == 0x2A || code == 0x36) && (b->IsDown() || b->IsUp())) {
+						// Shift shows the worn item's box at once (the page's comparison); the game still gets it.
+						Overlay::PostScript(b->IsDown() ? "window.AshanUI && AshanUI.shift(true);" : "window.AshanUI && AshanUI.shift(false);", "shift");
+					}
 					if (b->IsDown()) {
 						if (code == 0x01 || b->QUserEvent() == ue->tweenMenu || b->QUserEvent() == ue->quickInventory) {
 							SetInventoryOpen(false);

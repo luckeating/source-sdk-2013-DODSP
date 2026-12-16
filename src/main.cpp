@@ -1,3 +1,5 @@
+// AshanCore 0.4.0 - engraved band tabs (Pack / Character; Spells, Journal, Map later), character strip and sheet,
+// item box pinned to the hovered item with a worn-item comparison (Shift or a short dwell).
 // AshanCore 0.3.0 - the UI rebuild: our own inventory (Diablo 2 grid, live, Dark Messiah art) and HUD, drawn by
 // Ultralight (Overlay, UI, Inventory, Hud, ItemRules, SelfTest).
 // 0.2.0 - stage 2: the full Source / Dark Messiah movement set (ladders, ropes, mantle, swimming, crouch

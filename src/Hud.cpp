@@ -7,6 +7,7 @@
 #include "UI.h"
 
 #include <chrono>
+#include <cmath>
 
 namespace Ashan::Hud
 {
@@ -94,6 +95,26 @@ namespace Ashan::Hud
 			return a_max > 0.0f ? (std::clamp)(a_cur / a_max, 0.0f, 1.0f) : 0.0f;
 		}
 
+		// Level, XP and the Character tab's numbers. XP is Skyrim's own (until the levelling rework replaces it);
+		// "pts" are the perk points waiting to be spent, "up" whether a level-up is waiting (vanilla: sleep).
+		std::string CharJson(RE::PlayerCharacter* a_p)
+		{
+			Json::Obj c;
+			float     xp = 0, th = 0;
+			if (auto* sk = a_p->GetInfoRuntimeData().skills; sk && sk->data) {
+				xp = sk->data->xp;
+				th = sk->data->levelThreshold;
+			}
+			auto* o = a_p->AsActorValueOwner();
+			auto av = [o](RE::ActorValue a_v) { return o ? static_cast<int>(std::lround(o->GetActorValue(a_v))) : 0; };
+			c.n("lvl", a_p->GetLevel()).n("xp", static_cast<int>(xp)).n("xpMax", static_cast<int>(th));
+			c.n("pts", a_p->GetPlayerRuntimeData().perkCount).b("up", th > 0.0f && xp >= th);
+			c.n("ar", av(RE::ActorValue::kDamageResist));
+			c.n("rFire", av(RE::ActorValue::kResistFire)).n("rFrost", av(RE::ActorValue::kResistFrost)).n("rShock", av(RE::ActorValue::kResistShock));
+			c.n("rMagic", av(RE::ActorValue::kResistMagic)).n("rPoison", av(RE::ActorValue::kPoisonResist)).n("rDisease", av(RE::ActorValue::kResistDisease));
+			return c.str();
+		}
+
 		std::string Build()
 		{
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -149,7 +170,7 @@ namespace Ashan::Hud
 					}
 				}
 			}
-			o.raw("prompt", prompt).raw("enemy", enemy);
+			o.raw("prompt", prompt).raw("enemy", enemy).raw("ch", CharJson(player));
 			o.raw("eq", Inv::EquippedIconsJson()).raw("belt", Inv::BeltJson()).b("over", Inv::Overfull());
 			return o.str();
 		}

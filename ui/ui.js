@@ -5,8 +5,12 @@
 	'use strict';
 	var CW = 43.2, CH = 37.35;               // cell size, CSS px (DM's 96 x 83 cell at .45)
 	var BELT_X0 = 25, BELT_DX = 47.8;          // belt slot positions in the 480 px belt art
-	var S = { cfg: { gridW: 13, gridH: 7 }, open: false, inv: null, hud: null, mx: -100, my: -100,
-		down: null, hover: '', heldLocal: null };
+	var S = { cfg: { gridW: 13, gridH: 7, tipDelay: 150, cmpDelay: 800 }, open: false, inv: null, hud: null, mx: -100, my: -100,
+		down: null, hover: '', heldLocal: null, tab: 'pack', shift: false };
+	// Item box timing: T.vis = box showing, T.since = when the pointer reached this item, T.warmUntil = a short grace
+	// after leaving an item so moving across gaps does not restart the delay.
+	var T = { vis: false, since: 0, warmUntil: 0, timer: 0, key: '' };
+	function now() { return Date.now(); }
 
 	function send(s) { try { window.ashanSend(s); } catch (e) { } }
 	function $(id) { return document.getElementById(id); }
@@ -62,23 +66,57 @@
 		} else e.classList.add('hidden');
 		$('overPlate').classList.toggle('hidden', !h.over);
 		if (!S.open) renderBelt(h.belt);
-		renderStats();
+		renderChar();
 	}
 
 	// ---------------- inventory ----------------
 	function heldItem() { return S.inv && S.inv.held && S.inv.held.length ? S.inv.held[0] : null; }
 
-	function renderStats() {
-		var h = S.hud, st = S.inv;
-		$('sHealth').textContent = h ? h.hpm : '-';
-		$('sMana').textContent = h ? h.mpm : '-';
-		var dmg = '-', ar = 0, any = false;
-		if (st && st.eq) {
-			if (st.eq.main && st.eq.main.dmg != null) dmg = st.eq.main.dmg;
-			for (var k in st.eq) if (st.eq[k] && st.eq[k].ar) { ar += st.eq[k].ar; any = true; }
-		}
-		$('sDamage').textContent = dmg;
-		$('sArmour').textContent = any ? Math.round(ar) : '0';
+	function setXp(box, ch) {
+		var f = box.querySelector('.fill'), t = box.querySelector('.txt');
+		if (!ch || !ch.xpMax) { f.style.width = '0'; t.textContent = ''; return; }
+		f.style.width = (Math.max(0, Math.min(1, ch.xp / ch.xpMax)) * 100) + '%';
+		t.textContent = fmt(ch.xp) + ' / ' + fmt(ch.xpMax);
+	}
+	function pct(v) { return v == null ? '-' : v + '%'; }
+
+	// The character strip (Pack tab) and the Character tab. One source: the HUD feed (ch) plus the worn weapon.
+	function renderChar() {
+		var h = S.hud, ch = h && h.ch, st = S.inv;
+		var lvl = ch ? ch.lvl : st && st.plevel;
+		$('plevelText').textContent = lvl ? 'Level ' + lvl : '';
+		setXp($('xp'), ch); setXp($('cxp'), ch);
+		var pts = ch ? ch.pts || 0 : 0, waiting = !!(ch && ch.up);
+		var badge = $('lvlup');
+		badge.classList.toggle('hidden', !(pts > 0 || waiting));
+		badge.textContent = pts > 0 ? '+' + pts : '+';
+		badge.title = (waiting ? 'A level-up is waiting. ' : '') + (pts > 0 ? pts + ' point' + (pts > 1 ? 's' : '') + ' to spend. ' : '') + 'Open Character';
+		$('cName').textContent = st && st.pname || '';
+		$('cLevel').textContent = lvl ? 'Level ' + lvl : '';
+		var note = [];
+		if (waiting) note.push('A level-up is waiting');
+		if (pts > 0) note.push(pts + ' point' + (pts > 1 ? 's' : '') + ' to spend');
+		$('cPoints').textContent = note.join(' · ');
+		$('cPoints').classList.toggle('hidden', !note.length);
+		$('cHealth').textContent = h ? h.hpv + ' / ' + h.hpm : '-';
+		$('cMagicka').textContent = h ? h.mpv + ' / ' + h.mpm : '-';
+		$('cStamina').textContent = h ? h.spv + ' / ' + h.spm : '-';
+		$('cDamage').textContent = st && st.eq && st.eq.main && st.eq.main.dmg != null ? st.eq.main.dmg : '-';
+		$('cArmour').textContent = ch ? ch.ar : '-';
+		$('cFire').textContent = pct(ch && ch.rFire); $('cFrost').textContent = pct(ch && ch.rFrost); $('cShock').textContent = pct(ch && ch.rShock);
+		$('cMagic').textContent = pct(ch && ch.rMagic); $('cPoison').textContent = pct(ch && ch.rPoison); $('cDisease').textContent = pct(ch && ch.rDisease);
+	}
+
+	// ---------------- tabs ----------------
+	var TABS = { pack: 'pagePack', char: 'pageChar' };   // built pages; the others are placeholders in the band
+	function setTab(t) {
+		if (!TABS[t] || heldItem()) return;                // a carried item stays on the Pack page
+		S.tab = t;
+		for (var k in TABS) $(TABS[k]).classList.toggle('hidden', k !== t);
+		var tabs = document.querySelectorAll('.tab');
+		for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
+		setHover('');
+		updateTooltip(true);
 	}
 
 	function itemEl(it, cls) {
@@ -146,8 +184,7 @@
 		S.inv = st;
 		S.heldLocal = null;
 		$('pname').textContent = st.pname || '';
-		$('plevel').textContent = st.plevel ? 'Level ' + st.plevel : '';
-		renderGrid(st); renderEquip(st); renderOverflow(st); renderBelt(st.belt); renderStats();
+		renderGrid(st); renderEquip(st); renderOverflow(st); renderBelt(st.belt); renderChar();
 		updateHeld(); updateGhost(); updateTooltip();
 	}
 
@@ -195,35 +232,90 @@
 		h.classList.remove('hidden');
 	}
 
-	function tipHtml(it) {
+	// Which worn item a pack item is compared with: the slot it would go to (weapons: the main hand).
+	function cmpSlot(it) {
+		if (!it || !it.st || it.st === 'use' || it.st === 'other' || String(it.u).indexOf('eq:') === 0) return null;
+		return it.st;
+	}
+	function delta(d) {
+		if (Math.abs(d) < 0.5) return '<span class="d same">same</span>';
+		return '<span class="d ' + (d > 0 ? 'up' : 'down') + '">' + (d > 0 ? '+' : '\u2212') + Math.round(Math.abs(d)) + '</span>';
+	}
+
+	function tipHtml(it, cmp) {
 		var dims = it.w && it.h ? ' · ' + it.w + ' × ' + it.h : '';
 		var lines = '<div class="tn">' + esc(it.n) + '</div><div class="tt">' + esc(it.t) + dims + (it.c > 1 ? ' · ' + it.c + ' in this stack' : '') + '</div>';
-		if (it.dmg != null) lines += '<div class="tl">Damage ' + it.dmg + '</div>';
-		if (it.ar) lines += '<div class="tl">Armour ' + Math.round(it.ar) + '</div>';
+		var worn = cmp ? cmp.worn : null;
+		if (it.dmg != null) lines += '<div class="tl">Damage ' + it.dmg + (worn && worn.dmg != null ? delta(it.dmg - worn.dmg) : '') + '</div>';
+		if (it.ar) lines += '<div class="tl">Armour ' + Math.round(it.ar) + (worn ? delta(it.ar - (worn.ar || 0)) : '') + '</div>';
 		if (it.ench) lines += '<div class="te">' + esc(it.ench) + '</div>';
+		if (cmp && !worn) lines += '<div class="tc">Nothing worn there</div>';
 		var hint = it.st === 'use' ? 'Right-click to use' : it.st ? 'Right-click to equip' : '';
 		if (it.q) hint = 'Quest item' + (hint ? ' · ' + hint : '');
 		lines += '<div class="th">' + (hint ? hint + ' · ' : '') + 'Value ' + (it.val || 0) + '</div>';
 		return lines;
 	}
 
-	function updateTooltip() {
-		var tip = $('tooltip');
-		var it = S.open && !heldItem() ? findItem(S.hover) : null;
-		if (!it) { tip.classList.add('hidden'); return; }
-		$('tipBody').innerHTML = tipHtml(it);
+	function fits(x, y, w, h, W, H, m) { return x >= m && x + w <= W - m && y >= m && y + h <= H - m; }
+	function clampTo(el, x, y, W, H, m) {
+		el.style.left = Math.max(m, Math.min(W - m - el.offsetWidth, x)) + 'px';
+		el.style.top = Math.max(m, Math.min(H - m - el.offsetHeight, y)) + 'px';
+	}
+
+	// The item box sits beside the hovered item, not the cursor (Diablo 2): left of it first (toward the middle of
+	// the screen), then above, below, right. It holds still while the pointer stays on the item. After cmpDelay on
+	// one item (or while Shift is held) the worn item's box opens further out, so the hovered item stays nearest.
+	function updateTooltip(force) {
+		var tip = $('tooltip'), wt = $('tipWorn');
+		var it = S.open && S.tab === 'pack' && !heldItem() && T.vis ? findItem(S.hover) : null;
+		if (!it) { tip.classList.add('hidden'); wt.classList.add('hidden'); T.key = ''; return; }
+		var slot = cmpSlot(it), cmp = slot ? { worn: S.inv.eq ? S.inv.eq[slot] : null } : null;
+		var showWorn = !!(cmp && cmp.worn && (S.shift || now() - T.since >= S.cfg.cmpDelay));
+		var key = S.hover + '|' + showWorn + '|' + (S.inv.seq || 0);
+		if (!force && key === T.key) return;
+		T.key = key;
+		$('tipBody').innerHTML = tipHtml(it, cmp);
+		if (showWorn) $('tipWornBody').innerHTML = tipHtml(cmp.worn, null);
 		tip.classList.remove('hidden');
-		var panel = $('panel').getBoundingClientRect();
-		tip.style.left = Math.max(8, panel.left - 322) + 'px';
-		tip.style.top = Math.max(8, Math.min(window.innerHeight - tip.offsetHeight - 8, S.my - 30)) + 'px';
+		wt.classList.toggle('hidden', !showWorn);
+		var src = document.querySelector('[data-u="' + S.hover.replace(/"/g, '\\"') + '"]');
+		var r = src ? src.getBoundingClientRect() : { left: S.mx, right: S.mx, top: S.my, bottom: S.my, width: 0, height: 0 };
+		var W = window.innerWidth, H = window.innerHeight, g = 10, m = 8, tw = tip.offsetWidth, th = tip.offsetHeight;
+		var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+		var tries = [[r.left - g - tw, cy - th / 2], [cx - tw / 2, r.top - g - th], [cx - tw / 2, r.bottom + g], [r.right + g, cy - th / 2]];
+		var pick = tries[0];
+		for (var i = 0; i < tries.length; i++) if (fits(tries[i][0], tries[i][1], tw, th, W, H, m)) { pick = tries[i]; break; }
+		clampTo(tip, pick[0], pick[1], W, H, m);
+		if (!showWorn) return;
+		var bx = tip.offsetLeft, by = tip.offsetTop, ww = wt.offsetWidth, wh = wt.offsetHeight;
+		var wtries = [[bx - g - ww, by], [bx, by + th + g], [bx, by - g - wh], [bx + tw + g, by]];
+		var wp = wtries[0];
+		for (var j = 0; j < wtries.length; j++) {
+			var x = wtries[j][0], y = wtries[j][1];
+			var hitsItem = x < r.right && x + ww > r.left && y < r.bottom && y + wh > r.top;
+			if (fits(x, y, ww, wh, W, H, m) && !hitsItem) { wp = wtries[j]; break; }
+		}
+		clampTo(wt, wp[0], wp[1], W, H, m);
 	}
 
 	function setHover(u) {
-		if (u === S.hover) return;
+		if ((u || '') === S.hover) return;
 		S.hover = u || '';
 		send('hover|' + S.hover);
-		updateTooltip();
+		T.since = now();
+		clearTimeout(T.timer);
+		if (!S.hover) {
+			if (T.vis) T.warmUntil = now() + 300;
+			T.vis = false;
+		} else if (T.vis || now() < T.warmUntil || !S.cfg.tipDelay) {
+			T.vis = true;                                 // already reading items: follow at once
+		} else {
+			T.vis = false;
+			T.timer = setTimeout(function () { if (S.hover) { T.vis = true; updateTooltip(true); } }, S.cfg.tipDelay);
+		}
+		updateTooltip(true);
 	}
+	setInterval(function () { if (T.vis) updateTooltip(); }, 100);  // the worn box opens after the dwell
 
 	// Release the held item where the cursor is.
 	function placeHeld() {
@@ -242,6 +334,11 @@
 		if (!S.open) return;
 		S.down = { x: S.mx, y: S.my, button: e.button, hadHeld: !!heldItem() };
 		var t = document.elementFromPoint(S.mx, S.my);
+		if (e.button === 0) {
+			var tab = closestData(t, 'tab');
+			if (tab) { setTab(tab.dataset.tab); return; }
+			if (t && t.id === 'lvlup') { setTab('char'); return; }
+		}
 		var item = closestData(t, 'u'), belt = closestData(t, 'belt');
 		if (e.button === 2) {
 			if (heldItem()) return;
@@ -273,7 +370,7 @@
 		S.mx = e.clientX; S.my = e.clientY;
 		var c = $('cursor'); c.style.left = (S.mx - 2) + 'px'; c.style.top = (S.my - 2) + 'px';
 		if (!S.open) return;
-		var t = document.elementFromPoint(S.mx, S.my), item = closestData(t, 'u');
+		var t = document.elementFromPoint(S.mx, S.my), item = S.tab === 'pack' ? closestData(t, 'u') : null;
 		setHover(item ? item.dataset.u : '');
 		updateHeld(); updateGhost(); updateTooltip();
 	}
@@ -324,27 +421,38 @@
 	}
 	frame9($('panel'), 26, true);
 	frame9($('tooltip'), 18, false);
+	frame9($('tipWorn'), 18, false);
 
 	// ---------------- API for the game ----------------
 	window.AshanUI = {
-		config: function (c) { S.cfg = c; this.setOpen(!!c.open); },
+		config: function (c) {
+			if (c.tipDelay == null) c.tipDelay = 150;
+			if (c.cmpDelay == null) c.cmpDelay = 800;
+			S.cfg = c; this.setOpen(!!c.open);
+		},
 		setOpen: function (o) {
 			S.open = o;
 			document.body.classList.toggle('open', o);
 			$('panel').classList.toggle('hidden', !o);
 			$('cursor').classList.toggle('hidden', !o);
-			if (!o) { S.hover = ''; $('tooltip').classList.add('hidden'); $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
+			S.shift = false;
+			if (o) setTab('pack');
+			if (!o) { S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
 		},
 		inv: function (st) { renderInv(st); },
 		hud: function (h) { renderHud(h); },
+		shift: function (b) { S.shift = !!b; updateTooltip(true); },
+		setTab: function (t) { setTab(t); },
 		calib: function () { send('calib|' + S.mx + '|' + window.innerWidth); },
-		// UI autopilot: count what is drawn and tell the game ("test|page|<items>|<held>|").
+		// UI autopilot: count what is drawn and tell the game ("test|page|<items>|<held>|<state seq>|<open tab>|").
 		selfCheck: function () {
 			var n = document.querySelectorAll('#grid .item').length;
 			var h = heldItem() ? 1 : 0;
-			send('test|page|' + n + '|' + h + '|' + (S.inv && S.inv.seq != null ? S.inv.seq : '') + '|');
+			var shown = S.tab === 'pack' ? !$('pagePack').classList.contains('hidden') && $('pageChar').classList.contains('hidden')
+				: !$('pageChar').classList.contains('hidden') && $('pagePack').classList.contains('hidden');
+			send('test|page|' + n + '|' + h + '|' + (S.inv && S.inv.seq != null ? S.inv.seq : '') + '|' + (shown ? S.tab : 'mismatch') + '|');
 		}
 	};
 	renderBelt(null);
