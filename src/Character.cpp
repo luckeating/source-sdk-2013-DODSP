@@ -1554,7 +1554,7 @@ namespace Ashan::Char
 		for (int i = 0; i < kAttrCount; ++i) a[i] = kStart[i];
 		int left = Settings::GetCharacter().creationBudget;
 		const int main = cls->manaStat == ManaStat::kPersonality ? kPersonality : cls->manaStat == ManaStat::kNone ? kMight : kIntellect;
-		for (const int at : { main, kEndurance, kAccuracy, kSpeed, kLuck, kMight, kIntellect, kPersonality }) {
+		for (const int at : std::initializer_list<int>{ main, kEndurance, kAccuracy, kSpeed, kLuck, kMight, kIntellect, kPersonality }) {
 			const int put = (std::min)(left, kMax[at] - a[at]);
 			a[at] += put;
 			left -= put;
