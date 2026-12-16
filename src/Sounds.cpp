@@ -6,6 +6,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
+// XAudio2 2.9 ships with Windows 10 (the only Windows Skyrim SE 1.7 runs on); the build targets an older Windows by
+// default, which the header refuses ("available only in Windows 8 or later").
+#ifdef _WIN32_WINNT
+#	undef _WIN32_WINNT
+#endif
+#define _WIN32_WINNT 0x0A00
 #include <xaudio2.h>
 
 #include <chrono>
