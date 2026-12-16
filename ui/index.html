@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ashan UI</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<!-- Laid out at 1600 x 900 CSS px; AshanCore scales the view to the screen height. The left of the screen is the
+     running game; the inventory panel is anchored to the right edge (Draft E). -->
+
+<div id="hud">
+	<img id="reticle" src="../art/reticle.png" alt="">
+	<div id="prompt" class="hidden"><span class="key"></span><span class="verb"></span><span class="name"></span></div>
+	<div id="enemy" class="hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
+	<div id="overPlate" class="hidden">Over-encumbered: your pack is full</div>
+</div>
+
+<div id="panel" class="dmpanel hidden">
+	<div id="top">
+		<div id="portrait">
+			<div id="portraitSlot" title="Portrait (coming later)"></div>
+			<img src="../art/portrait_ring.png" alt="">
+			<div id="pname"></div>
+			<div id="plevel"></div>
+		</div>
+		<div id="equip">
+			<div class="eqcol" style="padding-top:26px">
+				<div class="eqwrap"><div class="slot" data-slot="main" style="width:60px;height:132px" data-ghost="../art/cs_ghost_weapon.png"></div><span>Main hand</span></div>
+				<div class="eqwrap"><div class="slot" data-slot="hands" style="width:52px;height:46px"></div><span>Hands</span></div>
+			</div>
+			<div class="eqcol" style="gap:4px">
+				<div class="eqwrap"><div class="slot" data-slot="head" style="width:56px;height:48px"></div><span>Head</span></div>
+				<div class="eqwrap"><div class="slot" data-slot="amulet" style="width:44px;height:38px"></div><span>Amulet</span></div>
+				<div class="eqwrap"><div class="slot" data-slot="body" style="width:84px;height:90px" data-ghost="../art/cs_ghost_armor.png"></div><span>Body</span></div>
+				<div class="eqwrap"><div class="slot" data-slot="feet" style="width:52px;height:46px"></div><span>Feet</span></div>
+			</div>
+			<div class="eqcol" style="padding-top:26px">
+				<div class="eqwrap"><div class="slot" data-slot="off" style="width:68px;height:72px" data-ghost="../art/cs_ghost_shield.png"></div><span>Off hand</span></div>
+				<div class="eqwrap"><div class="slot" data-slot="ring" style="width:48px;height:42px" data-ghost="../art/cs_ghost_ring.png"></div><span>Ring</span></div>
+				<div class="eqwrap"><div class="slot" data-slot="ammo" style="width:44px;height:64px"></div><span>Ammo</span></div>
+			</div>
+		</div>
+		<div id="stats">
+			<img src="../art/cs_equipment_panel.png" alt="" style="width:252px;height:98px;display:block">
+			<div id="statsRow"><img src="../art/cs_resultant_panel.png" alt="">
+				<div id="statVals"><span id="sHealth">-</span><span id="sMana">-</span><span id="sDamage">-</span><span id="sArmour">-</span></div>
+			</div>
+			<div id="other" class="hidden"><span>Also worn</span><div id="otherList"></div></div>
+		</div>
+	</div>
+	<div id="packHead"><span class="title">PACK</span><span class="info">Gold <b id="gold">0</b> · <span id="gsize">13 × 7</span> · drag onto the world to drop</span></div>
+	<div id="gridWrap"><div id="grid"><div id="ghost" class="hidden"></div></div></div>
+	<div id="overflow" class="hidden"><span>No room for these - make space, or drop them</span><div id="overflowList"></div></div>
+	<div id="panelBottom"></div>
+</div>
+
+<!-- Vials and belt: screen corners while playing, inside the panel's bottom row while the inventory is open. -->
+<div id="vialL" class="vial left">
+	<div class="vbox">
+		<img class="frame" src="../art/hud_life_adrenaline_empty.png" alt="">
+		<div class="fill life"></div>
+		<div class="fill adrenaline"></div>
+	</div>
+	<img class="vicon" id="weaponIcon" alt="">
+</div>
+<div id="vialR" class="vial right">
+	<div class="vbox">
+		<img class="frame" src="../art/hud_mana_empty.png" alt="">
+		<div class="fill mana"></div>
+	</div>
+	<img class="vicon" id="spellIcon" alt="">
+</div>
+<div id="belt">
+	<img src="../art/belt.png" alt="">
+	<div id="beltSlots"></div>
+</div>
+
+<div id="tooltip" class="dmpanel dmsmall hidden"></div>
+<div id="held" class="hidden"><img alt=""><span class="count"></span></div>
+<div id="cursor" class="hidden"></div>
+
+<script src="ui.js"></script>
+</body>
+</html>

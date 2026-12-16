@@ -1,0 +1,129 @@
+/* Ashan UI - Draft E (Dark Messiah art). Fonts: Cinzel and Alegreya Sans (SIL Open Font License, fonts/). */
+@font-face { font-family: Cinzel; src: url(fonts/cinzel-latin-500-normal.ttf); font-weight: 400 600; }
+@font-face { font-family: Cinzel; src: url(fonts/cinzel-latin-700-normal.ttf); font-weight: 700; }
+@font-face { font-family: "Alegreya Sans"; src: url(fonts/alegreya-sans-latin-400-normal.ttf); font-weight: 400; }
+@font-face { font-family: "Alegreya Sans"; src: url(fonts/alegreya-sans-latin-500-normal.ttf); font-weight: 500; }
+@font-face { font-family: "Alegreya Sans"; src: url(fonts/alegreya-sans-latin-700-normal.ttf); font-weight: 700; }
+
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+body { font-family: "Alegreya Sans", sans-serif; color: #e6e2d6; user-select: none; -webkit-user-select: none; cursor: none; }
+.hidden { display: none !important; }
+img { -webkit-user-drag: none; }
+
+/* Dark Messiah's book frame, nine-sliced */
+.dmpanel { border: 26px solid transparent; border-image: url(../art/book.png) 52 fill / 26px round; box-sizing: border-box; }
+.dmsmall { border-width: 18px; border-image-width: 18px; }
+
+/* ---------------- HUD ---------------- */
+#reticle { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; opacity: .9; }
+body.open #reticle { display: none; }
+#prompt { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+	background: rgba(8, 7, 5, .78); border: 1px solid #8c7b4a; padding: 5px 14px; font-size: 17px; white-space: nowrap; }
+#prompt .key { font-family: Cinzel, serif; border: 1px solid #8c7b4a; padding: 0 8px; color: #e9d38c; }
+#prompt .verb { color: #a39f95; }
+#enemy { position: absolute; left: 50%; top: 34px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+#enemy .name { font-family: Cinzel, serif; font-size: 17px; text-shadow: 0 0 6px #000; }
+#enemy .bar { position: relative; width: 360px; height: 24px; background: url(../art/enemy_bar_empty.png) center / 100% 100%; }
+#enemy .fill { position: absolute; left: 0; top: 0; bottom: 0; background: url(../art/enemy_bar.png) left center / 360px 24px no-repeat; }
+#overPlate { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-family: Cinzel, serif; font-size: 15px;
+	color: #e98c7a; text-shadow: 0 0 6px #000; letter-spacing: 1px; }
+body.open #overPlate { display: none; }
+
+/* Vials: the frame art is 128 x 425, shown at 90 x 301 */
+.vial { position: absolute; width: 90px; height: 301px; bottom: 6px; transition: left .12s, right .12s, bottom .12s; }
+.vial.left { left: 10px; }
+.vial.right { right: 10px; }
+.vbox { position: absolute; left: 0; top: 0; width: 128px; height: 425px; transform: scale(.703125); transform-origin: 0 0; }
+.vbox .frame { position: absolute; left: 0; top: 0; width: 128px; height: 425px; }
+.vbox .fill { position: absolute; background-repeat: no-repeat; background-position: left bottom; }
+.vbox .life { left: 7px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/life_base.png); }
+.vbox .adrenaline { left: 50px; bottom: 110px; width: 21px; height: 251px; background-image: url(../art/adrenaline_base.png); }
+.vbox .mana { left: 76px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/mana_base.png); }
+.vicon { position: absolute; top: 237px; width: 64px; height: 58px; object-fit: contain; }
+#weaponIcon { left: 4px; }
+#spellIcon { left: 13px; }
+.vicon[src=""], .vicon:not([src]) { display: none; }
+
+/* Belt: 959 x 171 art at 480 x 86; nine slots */
+#belt { position: absolute; left: 50%; bottom: 8px; width: 480px; height: 86px; margin-left: -240px; transition: left .12s, bottom .12s; }
+#belt > img { position: absolute; left: 0; top: 0; width: 480px; height: 86px; }
+.bslot { position: absolute; top: 22px; width: 44px; height: 42px; }
+.bslot img { position: absolute; left: 1px; top: 2px; width: 42px; height: 38px; object-fit: contain; }
+.bslot .n { position: absolute; left: 1px; top: -3px; font-family: Cinzel, serif; font-size: 11px; color: #a39f95; text-shadow: 0 0 3px #000; }
+.bslot .c { position: absolute; right: 1px; bottom: -2px; font-size: 12px; color: #e6e2d6; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.bslot.empty img { opacity: .3; filter: grayscale(1); }
+.bslot.worn::after { content: ""; position: absolute; inset: 0; outline: 1px solid #e9d38c; }
+body.open .bslot:hover { background: rgba(233, 211, 140, .12); }
+
+/* Open: vials and belt move into the panel's bottom row (Draft E) */
+body.open .vial.left { left: calc(100% - 834px); bottom: 46px; }
+body.open .vial.right { right: 58px; bottom: 46px; }
+body.open #belt { left: calc(100% - 446px); bottom: 50px; }
+
+/* ---------------- inventory panel ---------------- */
+#panel { position: absolute; right: 16px; top: 16px; bottom: 16px; width: 860px; display: flex; flex-direction: column; gap: 8px; padding: 2px 6px; }
+#top { display: flex; gap: 16px; align-items: flex-start; }
+#portrait { position: relative; width: 130px; height: 200px; }
+#portraitSlot { position: absolute; left: 14px; top: 28px; width: 88px; height: 88px; border-radius: 50%; background: #151515; }
+#portrait img { position: absolute; left: 0; top: 0; width: 130px; height: 148px; }
+#pname { position: absolute; top: 152px; left: 0; width: 130px; font-family: Cinzel, serif; font-size: 18px; text-align: center; white-space: nowrap; overflow: hidden; }
+#plevel { position: absolute; top: 176px; left: 0; width: 130px; font-size: 13px; color: #a39f95; text-align: center; }
+#equip { display: flex; gap: 8px; width: 340px; justify-content: space-around; }
+.eqcol { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.eqwrap { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.eqwrap span { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; }
+.slot { position: relative; box-sizing: border-box; padding: 4px; background: #060606 url(../art/cell.png) center / 100% 100%;
+	border: 1px solid #3e3e3e; box-shadow: inset 0 0 10px #000; }
+.slot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.slot .ghostimg { opacity: .18; }
+.slot.twohand img { opacity: .35; }
+.slot.target { outline: 1px solid #e9d38c; }
+.slot.bad { outline: 1px solid #b8433d; }
+.slot .c { position: absolute; right: 2px; bottom: 0; font-size: 12px; text-shadow: 0 0 3px #000; }
+#stats { width: 252px; display: flex; flex-direction: column; }
+#statsRow { position: relative; width: 252px; height: 80px; }
+#statsRow img { position: absolute; left: 0; top: 0; width: 252px; height: 80px; }
+#statVals { position: absolute; left: 14px; right: 14px; top: 14px; height: 30px; display: flex; text-align: center; font-family: Cinzel, serif; font-size: 16px; align-items: center; }
+#statVals span { flex: 1; }
+#other { margin-top: 6px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; }
+#otherList { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }
+#otherList .mini { width: 36px; height: 32px; }
+
+#packHead { display: flex; justify-content: space-between; align-items: baseline; padding: 0 6px; }
+#packHead .title { font-family: Cinzel, serif; font-size: 17px; letter-spacing: 2px; color: #e9d38c; }
+#packHead .info { font-size: 14px; color: #a39f95; }
+#packHead b { color: #e9d38c; }
+#gridWrap { display: flex; justify-content: center; }
+/* The DM inventory frame: borders sliced from the 13 x 7 sheet (46/45 px sides, 44 px top and bottom at full size,
+   shown at .45), cells tiled from one 96 x 83 cell (43.2 x 37.35). */
+#grid { position: relative; box-sizing: content-box; border-style: solid; border-width: 19.8px 20.25px 19.8px 20.7px;
+	border-image: url(../art/grid_frame.png) 44 45 44 46 / 19.8px 20.25px 19.8px 20.7px stretch;
+	background: url(../art/cell.png) 0 0 / 43.2px 37.35px repeat; background-origin: padding-box; background-clip: padding-box; }
+.item { position: absolute; box-sizing: border-box; padding: 2px; }
+.item img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.item:hover { background: rgba(233, 211, 140, .10); outline: 1px solid #8c7b4a; }
+.item .c, #held .count, .mini .c { position: absolute; right: 2px; bottom: 0; font-size: 12px; color: #e6e2d6; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.item.quest::before { content: ""; position: absolute; left: 2px; top: 2px; width: 5px; height: 5px; background: #e9d38c; transform: rotate(45deg); }
+#ghost { position: absolute; pointer-events: none; box-sizing: border-box; }
+#ghost.ok { background: rgba(110, 170, 90, .25); outline: 1px solid #6eaa5a; }
+#ghost.swap { background: rgba(233, 211, 140, .22); outline: 1px solid #e9d38c; }
+#ghost.bad { background: rgba(184, 67, 61, .25); outline: 1px solid #b8433d; }
+#overflow { margin: 0 10px; padding: 6px 8px; border: 1px solid #6b3a2e; background: rgba(40, 12, 8, .45); font-size: 13px; color: #e98c7a; }
+#overflowList { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+.mini { position: relative; width: 40px; height: 36px; box-sizing: border-box; padding: 2px; background: #060606 url(../art/cell.png) center / 100% 100%; border: 1px solid #3e3e3e; }
+.mini img { width: 100%; height: 100%; object-fit: contain; }
+#panelBottom { flex: 1; }
+
+/* Tooltip: in the game half, left of the panel */
+#tooltip { position: absolute; width: 310px; display: flex; flex-direction: column; gap: 3px; padding: 2px 6px; pointer-events: none; }
+#tooltip .tn { font-family: Cinzel, serif; font-weight: 700; font-size: 18px; color: #e9d38c; }
+#tooltip .tt { font-size: 14px; color: #a39f95; }
+#tooltip .tl { font-size: 15px; margin-top: 2px; }
+#tooltip .te { font-size: 15px; color: #8fb3ff; }
+#tooltip .th { font-size: 13px; color: #a39f95; margin-top: 4px; }
+
+/* Held item and cursor */
+#held { position: absolute; pointer-events: none; opacity: .92; }
+#held img { width: 100%; height: 100%; object-fit: contain; }
+#cursor { position: absolute; width: 22px; height: 22px; pointer-events: none;
+	background: no-repeat center / contain url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><path d='M2 2 L2 18 L6.5 13.5 L9.5 20 L12 19 L9 12.5 L15.5 12.5 Z' fill='%23e9d38c' stroke='%23201a10' stroke-width='1.3' stroke-linejoin='round'/></svg>"); }

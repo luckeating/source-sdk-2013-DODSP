@@ -14,6 +14,9 @@
 #include <mutex>
 #include <set>
 
+// Windows.h (pulled in by the SKSE headers) maps GetObject to GetObjectA.
+#undef GetObject
+
 namespace Ashan::Inv
 {
 	namespace
@@ -412,6 +415,10 @@ namespace Ashan::Inv
 			std::set<std::string> usedSlots;
 			bool       twoHanded = false;
 			root.n("w", g_pack.W()).n("h", g_pack.H()).n("gold", g_snap.gold).n("keys", g_snap.keys).b("over", g_pack.Overfull());
+			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+				const char* pn = player->GetDisplayFullName();
+				root.s("pname", pn ? pn : "").n("plevel", player->GetLevel());
+			}
 			for (const auto& p : g_pack.PlacedUnits()) {
 				if (const auto* v = FindVar(p.id.key)) {
 					items.raw(ItemJson(*v, p.id.Str(), v->UnitCount(p.id.idx), p.x, p.y));
