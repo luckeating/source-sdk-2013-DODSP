@@ -221,7 +221,8 @@ namespace Ashan::Sounds
 				slot = &g_voices.back();
 			}
 			XAUDIO2_BUFFER buf{};
-			buf.AudioBytes = static_cast<UINT32>(w->data.size() - w->data.size() % (std::max)<size_t>(1, w->fmt.nBlockAlign));
+			const size_t align = w->fmt.nBlockAlign ? static_cast<size_t>(w->fmt.nBlockAlign) : 1;
+			buf.AudioBytes = static_cast<UINT32>(w->data.size() - w->data.size() % align);
 			buf.pAudioData = w->data.data();
 			buf.Flags = XAUDIO2_END_OF_STREAM;
 			slot->holding = w;
