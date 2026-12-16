@@ -49,6 +49,8 @@
 		setVial('life', h.hp / 1000, 314);
 		setVial('adrenaline', h.sp / 1000, 251);
 		setVial('mana', h.mp / 1000, 314);
+		$('hpNum').textContent = h.hpm ? h.hpv + ' / ' + h.hpm : '';
+		$('mpNum').textContent = h.mpm ? h.mpv + ' / ' + h.mpm : '';
 		setIcon($('weaponIcon'), h.eq && h.eq.weapon);
 		setIcon($('spellIcon'), h.eq && h.eq.spell);
 		var p = $('prompt');

@@ -47,6 +47,9 @@ body.open #overPlate { display: none; }
 .vbox .life { left: 7px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/life_base.png); background-repeat: no-repeat; }
 .vbox .adrenaline { left: 50px; bottom: 110px; width: 21px; height: 251px; background-image: url(../art/adrenaline_base.png); background-repeat: no-repeat; }
 .vbox .mana { left: 76px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/mana_base.png); background-repeat: no-repeat; }
+/* The red and blue plates under the vials (DM's art, 80 x 14 at x 9 / 39, y 316) carry the true values. */
+.vbox .plate { position: absolute; top: 316px; width: 80px; height: 14px; line-height: 14px; text-align: center; white-space: nowrap;
+	font-family: "Alegreya Sans", sans-serif; font-weight: 700; font-size: 12.5px; color: #f1e6d0; text-shadow: 0 0 2px #000, 0 0 2px #000; }
 .vicon { position: absolute; top: 237px; width: 64px; height: 58px; object-fit: contain; }
 #weaponIcon { left: 4px; }
 #spellIcon { left: 13px; }
