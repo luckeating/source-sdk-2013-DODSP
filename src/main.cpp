@@ -1,3 +1,5 @@
+// AshanCore 0.5.0 - the character: Might and Magic VII's classes, attributes, skills and ranks, experience and
+// training halls (Character, CoSave), the Character tab and creation page, Dark Messiah's iron-and-ice colours.
 // AshanCore 0.4.0 - engraved band tabs (Pack / Character; Spells, Journal, Map later), character strip and sheet,
 // item box pinned to the hovered item with a worn-item comparison (Shift or a short dwell).
 // AshanCore 0.3.0 - the UI rebuild: our own inventory (Diablo 2 grid, live, Dark Messiah art) and HUD, drawn by
@@ -11,6 +13,7 @@
 // (save, new game, or coc from the main menu).
 
 #include "Autopilot.h"
+#include "CoSave.h"
 #include "CrouchCam.h"
 #include "FallDamage.h"
 #include "CrashLog.h"
@@ -59,6 +62,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	Ashan::Moves::Install();
 	Ashan::UI::Install();
 	Ashan::Inv::Install();
+	Ashan::CoSave::Install();
 
 	if (auto* messaging = SKSE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnSKSEMessage);

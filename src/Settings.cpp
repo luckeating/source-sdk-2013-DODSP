@@ -9,8 +9,9 @@ namespace Ashan::Settings
 {
 	namespace
 	{
-		Movement g_movement;
-		UI       g_ui;
+		Movement  g_movement;
+		UI        g_ui;
+		Character g_char;
 
 		std::string Trim(std::string a_text)
 		{
@@ -142,6 +143,62 @@ namespace Ashan::Settings
 				 } },
 			};
 		}
+
+		std::map<std::string, std::function<void(const std::string&)>> CharKeys()
+		{
+			auto& c = g_char;
+			auto  num = [](float& a_field) {
+				return [&a_field](const std::string& a_value) {
+					try {
+						a_field = std::stof(a_value);
+					} catch (...) {
+						SKSE::log::info("settings: '{}' is not a number, keeping {}", a_value, a_field);
+					}
+				};
+			};
+			auto inum = [](int& a_field) {
+				return [&a_field](const std::string& a_value) {
+					try {
+						a_field = std::stoi(a_value, nullptr, 0);
+					} catch (...) {
+						SKSE::log::info("settings: '{}' is not a whole number, keeping {}", a_value, a_field);
+					}
+				};
+			};
+			auto flag = [](bool& a_field) { return [&a_field](const std::string& a_value) { a_field = ParseBool(a_value); }; };
+			return {
+				{ "bEnable", flag(c.enable) },
+				{ "bOffHandRules", flag(c.offHandRules) },
+				{ "bSyncVanillaLevel", flag(c.syncVanillaLevel) },
+				{ "bXPMessages", flag(c.xpMessages) },
+				{ "fHealthScale", num(c.healthScale) },
+				{ "fMagickaScale", num(c.magickaScale) },
+				{ "fStaminaBase", num(c.staminaBase) },
+				{ "fStaminaPerLevel", num(c.staminaPerLevel) },
+				{ "fStaminaPerEndurance", num(c.staminaPerEndurance) },
+				{ "fVanillaBase", num(c.vanillaBase) },
+				{ "fVanillaPerPoint", num(c.vanillaPerPoint) },
+				{ "fVanillaPerAccuracy", num(c.vanillaPerAccuracy) },
+				{ "fArmourPerPoint", num(c.armourPerPoint) },
+				{ "fDamagePerPoint", num(c.damagePerPoint) },
+				{ "fMightDamage", num(c.mightDamage) },
+				{ "fRecoveryPerPoint", num(c.recoveryPerPoint) },
+				{ "fSpeedRecovery", num(c.speedRecovery) },
+				{ "fRecoveryCap", num(c.recoveryCap) },
+				{ "fLuckResist", num(c.luckResist) },
+				{ "fXPKillScale", num(c.xpKillScale) },
+				{ "fXPKillExponent", num(c.xpKillExponent) },
+				{ "fXPQuest", num(c.xpQuest) },
+				{ "fXPDiscover", num(c.xpDiscover) },
+				{ "iCreationBudget", inum(c.creationBudget) },
+				{ "iStartSkillPoints", inum(c.startSkillPoints) },
+				{ "iLearnGold", inum(c.learnGold) },
+				{ "iExpertGold", inum(c.expertGold) },
+				{ "iMasterGold", inum(c.masterGold) },
+				{ "iGrandmasterGold", inum(c.grandGold) },
+				{ "iTrainGoldPerLevel", inum(c.trainGoldPerLevel) },
+			};
+		}
 	}
 
 	void Load()
@@ -153,6 +210,7 @@ namespace Ashan::Settings
 		} else {
 			const auto  keys = Keys();
 			const auto  uiKeys = UiKeys();
+			const auto  charKeys = CharKeys();
 			std::string section, line;
 			while (std::getline(file, line)) {
 				line = Trim(line.substr(0, line.find_first_of(";#")));
@@ -164,11 +222,11 @@ namespace Ashan::Settings
 					continue;
 				}
 				const auto eq = line.find('=');
-				if (eq == std::string::npos || (section != "Movement" && section != "UI")) {
+				if (eq == std::string::npos || (section != "Movement" && section != "UI" && section != "Character")) {
 					continue;
 				}
 				const auto  key = Trim(line.substr(0, eq));
-				const auto& table = section == "UI" ? uiKeys : keys;
+				const auto& table = section == "UI" ? uiKeys : section == "Character" ? charKeys : keys;
 				if (const auto it = table.find(key); it != table.end()) {
 					it->second(Trim(line.substr(eq + 1)));
 				} else {
@@ -240,8 +298,27 @@ namespace Ashan::Settings
 		SKSE::log::info("settings: [UI] bEnable = {}, grid {} x {}, bGridCarryRule = {}, bKeysTakeSpace = {}, bStandStillInInventory = {}, fCursorSpeed = {:.2f}, bHideVanillaHud = {}, iSelfTestKey = 0x{:X}, fTooltipDelay = {:.2f}, fCompareDelay = {:.2f}",
 			u.enable ? 1 : 0, u.gridWidth, u.gridHeight, u.gridCarryRule ? 1 : 0, u.keysTakeSpace ? 1 : 0, u.standStillInInventory ? 1 : 0,
 			u.cursorSpeed, u.hideVanillaHud ? 1 : 0, u.selfTestKey, u.tooltipDelay, u.compareDelay);
+
+		auto& c = g_char;
+		if (!u.enable && c.enable) {
+			c.enable = false;  // the character lives in the UI's pages; no UI, no character system
+			SKSE::log::info("settings: [Character] needs [UI] bEnable = 1 - character system off");
+		}
+		c.healthScale = (std::clamp)(c.healthScale, 0.1f, 50.0f);
+		c.magickaScale = (std::clamp)(c.magickaScale, 0.1f, 50.0f);
+		c.vanillaBase = (std::clamp)(c.vanillaBase, 0.0f, 100.0f);
+		c.vanillaPerPoint = (std::clamp)(c.vanillaPerPoint, 0.0f, 20.0f);
+		c.recoveryCap = (std::clamp)(c.recoveryCap, 1.0f, 3.0f);
+		c.xpKillExponent = (std::clamp)(c.xpKillExponent, 0.5f, 3.0f);
+		c.creationBudget = (std::clamp)(c.creationBudget, 0, 200);
+		c.startSkillPoints = (std::clamp)(c.startSkillPoints, 0, 200);
+		SKSE::log::info("settings: [Character] bEnable = {}, bOffHandRules = {}, bSyncVanillaLevel = {}, health x{:.2f}, magicka x{:.2f}, vanilla skills {:.0f} + {:.1f}/pt, armour {:.1f}/pt, xp kill {:.0f} x L^{:.2f}, quest {:.0f}, discover {:.0f}, budget {}, gold learn {} / {} / {} / {}, training {}/level",
+			c.enable ? 1 : 0, c.offHandRules ? 1 : 0, c.syncVanillaLevel ? 1 : 0, c.healthScale, c.magickaScale, c.vanillaBase, c.vanillaPerPoint,
+			c.armourPerPoint, c.xpKillScale, c.xpKillExponent, c.xpQuest, c.xpDiscover, c.creationBudget, c.learnGold, c.expertGold, c.masterGold,
+			c.grandGold, c.trainGoldPerLevel);
 	}
 
-	const Movement& GetMovement() { return g_movement; }
-	const UI&       GetUI() { return g_ui; }
+	const Movement&  GetMovement() { return g_movement; }
+	const UI&        GetUI() { return g_ui; }
+	const Character& GetCharacter() { return g_char; }
 }

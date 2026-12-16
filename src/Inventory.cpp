@@ -700,7 +700,6 @@ namespace Ashan::Inv
 		};
 
 		// ---- co-save ---------------------------------------------------------------------------------------------------
-		constexpr std::uint32_t kUid = 'ASHN';
 		constexpr std::uint32_t kGrid = 'GRID';
 		constexpr std::uint32_t kBelt = 'BELT';
 		constexpr std::uint32_t kVersion = 1;
@@ -720,7 +719,7 @@ namespace Ashan::Inv
 			return true;
 		}
 
-		void OnSave(SKSE::SerializationInterface* a_s)
+		void SaveImpl(SKSE::SerializationInterface* a_s)
 		{
 			std::scoped_lock l(g_lock);
 			const auto&      rem = g_pack.Remembered();
@@ -751,46 +750,39 @@ namespace Ashan::Inv
 			}
 		}
 
-		void OnLoad(SKSE::SerializationInterface* a_s)
+		// Loading is split so one co-save hub (CoSave.cpp) can hand each record to its owner.
+		std::map<Grid::UnitId, Grid::Spot> g_loadRem;
+		void LoadRecordImpl(SKSE::SerializationInterface* a_s, std::uint32_t type, std::uint32_t version)
 		{
-			std::scoped_lock                         l(g_lock);
-			std::map<Grid::UnitId, Grid::Spot>       rem;
-			std::uint32_t                            type, version, length;
-			while (a_s->GetNextRecordInfo(type, version, length)) {
-				if (version != kVersion) {
-					continue;
+			if (version != kVersion) {
+				return;
+			}
+			if (type == kGrid) {
+				std::uint32_t n = 0;
+				a_s->ReadRecordData(n);
+				for (std::uint32_t i = 0; i < n && i < 100000; ++i) {
+					RE::FormID    fid = 0, nid = 0;
+					std::uint64_t h = 0;
+					std::int32_t  vals[3]{};
+					a_s->ReadRecordData(fid);
+					a_s->ReadRecordData(h);
+					a_s->ReadRecordData(vals);
+					if (a_s->ResolveFormID(fid, nid)) {
+						g_loadRem[{ KeyOf(nid, h), vals[0] }] = { vals[1], vals[2] };
+					}
 				}
-				if (type == kGrid) {
-					std::uint32_t n = 0;
-					a_s->ReadRecordData(n);
-					for (std::uint32_t i = 0; i < n && i < 100000; ++i) {
-						RE::FormID    fid = 0, nid = 0;
-						std::uint64_t h = 0;
-						std::int32_t  vals[3]{};
-						a_s->ReadRecordData(fid);
-						a_s->ReadRecordData(h);
-						a_s->ReadRecordData(vals);
-						if (a_s->ResolveFormID(fid, nid)) {
-							rem[{ KeyOf(nid, h), vals[0] }] = { vals[1], vals[2] };
-						}
-					}
-				} else if (type == kBelt) {
-					for (auto& k : g_belt) {
-						RE::FormID    fid = 0, nid = 0;
-						std::uint64_t h = 0;
-						a_s->ReadRecordData(fid);
-						a_s->ReadRecordData(h);
-						k = (fid && a_s->ResolveFormID(fid, nid)) ? KeyOf(nid, h) : "";
-					}
+			} else if (type == kBelt) {
+				for (auto& k : g_belt) {
+					RE::FormID    fid = 0, nid = 0;
+					std::uint64_t h = 0;
+					a_s->ReadRecordData(fid);
+					a_s->ReadRecordData(h);
+					k = (fid && a_s->ResolveFormID(fid, nid)) ? KeyOf(nid, h) : "";
 				}
 			}
-			g_pack.SetRemembered(std::move(rem));
-			g_needs.clear();
-			g_dirty = true;
-			SKSE::log::info("pack: co-save loaded ({} remembered spots)", g_pack.Remembered().size());
 		}
 
-		void OnRevert(SKSE::SerializationInterface*)
+		void RevertImpl()
 		{
 			std::scoped_lock l(g_lock);
 			g_pack.SetRemembered({});
@@ -802,17 +794,35 @@ namespace Ashan::Inv
 		}
 	}
 
+	// ---- co-save, called by the hub (CoSave.cpp) ----
+	bool OwnsRecord(std::uint32_t a_type) { return a_type == kGrid || a_type == kBelt; }
+	void Save(SKSE::SerializationInterface* a_s) { SaveImpl(a_s); }
+	void BeginLoad()
+	{
+		std::scoped_lock l(g_lock);
+		g_loadRem.clear();
+	}
+	void LoadRecord(SKSE::SerializationInterface* a_s, std::uint32_t a_type, std::uint32_t a_version)
+	{
+		std::scoped_lock l(g_lock);
+		LoadRecordImpl(a_s, a_type, a_version);
+	}
+	void EndLoad()
+	{
+		std::scoped_lock l(g_lock);
+		g_pack.SetRemembered(std::move(g_loadRem));
+		g_loadRem.clear();
+		g_needs.clear();
+		g_dirty = true;
+		SKSE::log::info("pack: co-save loaded ({} remembered spots)", g_pack.Remembered().size());
+	}
+	void Revert() { RevertImpl(); }
+
 	void Install()
 	{
 		const auto& ui = Settings::GetUI();
 		if (!ui.enable) {
 			return;
-		}
-		if (auto* s = SKSE::GetSerializationInterface()) {
-			s->SetUniqueID(kUid);
-			s->SetSaveCallback(OnSave);
-			s->SetLoadCallback(OnLoad);
-			s->SetRevertCallback(OnRevert);
 		}
 		REL::Relocation<std::uintptr_t> pcVtbl{ RE::VTABLE_PlayerCharacter[0] };
 		PickUpHook::func = pcVtbl.write_vfunc(0xCC, PickUpHook::thunk);

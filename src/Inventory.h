@@ -15,6 +15,14 @@ namespace Ashan::Inv
 	void Install();       // plugin load: IsOverEncumbered and PickUpObject hooks, co-save callbacks
 	void OnDataLoaded();  // event sinks, item rules
 
+	// Co-save records GRID and BELT; the hub (CoSave.cpp) owns the callbacks and hands each record to its owner.
+	bool OwnsRecord(std::uint32_t a_type);
+	void Save(SKSE::SerializationInterface* a_s);
+	void BeginLoad();
+	void LoadRecord(SKSE::SerializationInterface* a_s, std::uint32_t a_type, std::uint32_t a_version);
+	void EndLoad();
+	void Revert();
+
 	// Main thread, every frame.
 	void Tick();
 	// A command from the page ("lift|uid", "place|uid|x|y", ...). Main thread.

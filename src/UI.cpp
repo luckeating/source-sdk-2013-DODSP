@@ -1,5 +1,6 @@
 #include "UI.h"
 
+#include "Character.h"
 #include "Hud.h"
 #include "Inventory.h"
 #include "Overlay.h"
@@ -87,6 +88,7 @@ namespace Ashan::UI
 					PushConfig();
 					Hud::ForcePush();
 					Inv::RequestPush();
+					Char::OnPageReady();
 					// Mouse check: put the pointer at the middle of the screen and ask the page where it landed.
 					Overlay::MouseMove(Overlay::ViewWidth() / 2, Overlay::ViewHeight() / 2);
 					Overlay::PostScript("window.AshanUI && AshanUI.calib();", "calib");
@@ -114,6 +116,8 @@ namespace Ashan::UI
 					SKSE::log::info("ui page: {}", c.substr(4));
 				} else if (verb == "test") {
 					SelfTest::OnPageReport(c);
+				} else if (verb == "char") {
+					Char::Command(p);
 				} else {
 					Inv::Command(p);
 				}
@@ -148,6 +152,7 @@ namespace Ashan::UI
 				SKSE::log::info("ui: first in-game tick");
 			}
 			Inv::Tick();
+			Char::Tick();
 			Hud::Tick(ctx);
 			SelfTest::Tick();
 		}
@@ -313,6 +318,7 @@ namespace Ashan::UI
 			return;
 		}
 		Inv::OnDataLoaded();
+		Char::OnDataLoaded();
 	}
 
 	void OnGameLoaded()
@@ -337,6 +343,7 @@ namespace Ashan::UI
 			g_cy = Overlay::ViewHeight() * 0.5f;
 			Overlay::MouseMove(static_cast<int>(g_cx), static_cast<int>(g_cy));
 			Inv::OnMenuOpened();
+			Char::OnMenuOpened();
 		} else {
 			g_hovered.clear();
 			Inv::OnMenuClosed();

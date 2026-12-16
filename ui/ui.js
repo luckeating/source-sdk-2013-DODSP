@@ -6,7 +6,8 @@
 	var CW = 43.2, CH = 37.35;               // cell size, CSS px (DM's 96 x 83 cell at .45)
 	var BELT_X0 = 25, BELT_DX = 47.8;          // belt slot positions in the 480 px belt art
 	var S = { cfg: { gridW: 13, gridH: 7, tipDelay: 150, cmpDelay: 800 }, open: false, inv: null, hud: null, mx: -100, my: -100,
-		down: null, hover: '', heldLocal: null, tab: 'pack', shift: false };
+		down: null, hover: '', heldLocal: null, tab: 'pack', shift: false,
+		cdefs: null, cst: null, cc: { cls: '', vals: null, picks: [] }, skHover: '', msgTimer: 0 };
 	// Item box timing: T.vis = box showing, T.since = when the pointer reached this item, T.warmUntil = a short grace
 	// after leaving an item so moving across gaps does not restart the delay.
 	var T = { vis: false, since: 0, warmUntil: 0, timer: 0, key: '' };
@@ -64,6 +65,12 @@
 		if (h.enemy) {
 			e.querySelector('.name').textContent = h.enemy.name;
 			e.querySelector('.fill').style.width = (h.enemy.pct / 1000 * 360) + 'px';
+			// Identify Monster: health at Normal, level at Expert, resistances at Grandmaster.
+			var info = [];
+			if (h.enemy.hpm) info.push(h.enemy.hpv + ' / ' + h.enemy.hpm);
+			if (h.enemy.lvl) info.push('Level ' + h.enemy.lvl);
+			if (h.enemy.res) info.push(h.enemy.res);
+			e.querySelector('.info').textContent = info.join(' \u00b7 ');
 			e.classList.remove('hidden');
 		} else e.classList.add('hidden');
 		$('overPlate').classList.toggle('hidden', !h.over);
@@ -82,31 +89,234 @@
 	}
 	function pct(v) { return v == null ? '-' : v + '%'; }
 
-	// The character strip (Pack tab) and the Character tab. One source: the HUD feed (ch) plus the worn weapon.
+	// The character strip on the Pack tab (level, experience, the badge). The game owns the numbers (HUD feed: ch).
 	function renderChar() {
 		var h = S.hud, ch = h && h.ch, st = S.inv;
-		var lvl = ch ? ch.lvl : st && st.plevel;
-		$('plevelText').textContent = lvl ? 'Level ' + lvl : '';
-		setXp($('xp'), ch); setXp($('cxp'), ch);
-		var pts = ch ? ch.pts || 0 : 0, waiting = !!(ch && ch.up);
+		var create = !!(ch && ch.create);
+		var lvl = ch && !create ? ch.lvl : 0;
+		$('plevelText').textContent = create ? 'New character' : lvl ? 'Level ' + lvl : '';
+		setXp($('xp'), create ? null : ch);
+		var pts = ch && !create ? ch.pts || 0 : 0, waiting = !!(ch && ch.up);
 		var badge = $('lvlup');
-		badge.classList.toggle('hidden', !(pts > 0 || waiting));
-		badge.textContent = pts > 0 ? '+' + pts : '+';
-		badge.title = (waiting ? 'A level-up is waiting. ' : '') + (pts > 0 ? pts + ' point' + (pts > 1 ? 's' : '') + ' to spend. ' : '') + 'Open Character';
-		$('cName').textContent = st && st.pname || '';
-		$('cLevel').textContent = lvl ? 'Level ' + lvl : '';
-		var note = [];
-		if (waiting) note.push('A level-up is waiting');
-		if (pts > 0) note.push(pts + ' point' + (pts > 1 ? 's' : '') + ' to spend');
-		$('cPoints').textContent = note.join(' · ');
-		$('cPoints').classList.toggle('hidden', !note.length);
-		$('cHealth').textContent = h ? h.hpv + ' / ' + h.hpm : '-';
-		$('cMagicka').textContent = h ? h.mpv + ' / ' + h.mpm : '-';
-		$('cStamina').textContent = h ? h.spv + ' / ' + h.spm : '-';
-		$('cDamage').textContent = st && st.eq && st.eq.main && st.eq.main.dmg != null ? st.eq.main.dmg : '-';
-		$('cArmour').textContent = ch ? ch.ar : '-';
-		$('cFire').textContent = pct(ch && ch.rFire); $('cFrost').textContent = pct(ch && ch.rFrost); $('cShock').textContent = pct(ch && ch.rShock);
-		$('cMagic').textContent = pct(ch && ch.rMagic); $('cPoison').textContent = pct(ch && ch.rPoison); $('cDisease').textContent = pct(ch && ch.rDisease);
+		badge.classList.toggle('hidden', !(create || pts > 0 || waiting));
+		badge.textContent = create ? '!' : pts > 0 ? '+' + pts : '+';
+		badge.title = create ? 'Create your character' : (waiting ? 'A level is ready: train at a guild hall. ' : '') + (pts > 0 ? pts + ' point' + (pts > 1 ? 's' : '') + ' to spend. ' : '') + 'Open Character';
+		if (S.tab === 'char') renderCharPage();
+	}
+
+	// ---------------- Character tab ----------------
+	var RANKS = ['Normal', 'Expert', 'Master', 'Grandmaster'];
+	function skDef(i) { return S.cdefs.skills[i]; }
+	function skIdx(id) { var l = S.cdefs.skills; for (var i = 0; i < l.length; i++) if (l[i].id === id) return i; return -1; }
+	function icoHtml(d, on, cls) {
+		if (d.icon) return '<img class="' + (cls || 'ic') + '" src="../art/skills/' + d.icon + (on ? '_on' : '_off') + '.png" alt="">';
+		return '<span class="sock">' + esc(d.name.charAt(0)) + '</span>';
+	}
+	function classById(id) { var l = S.cdefs ? S.cdefs.classes : []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+	function bonusOf(v) { var b = S.cdefs.bonus; return v < 0 ? -6 : v >= b.length ? b[b.length - 1] : b[v]; }
+	function signed(n) { return (n > 0 ? '+' : n < 0 ? '−' : '+') + Math.abs(n); }
+
+	function renderCharPage() {
+		if (!S.cdefs) return;
+		var created = !!(S.cst && S.cst.created);
+		$('cCreate').classList.toggle('hidden', created);
+		$('cSheet').classList.toggle('hidden', !created);
+		if (created) renderSheet(); else renderCreate();
+		updateSkillTip();
+	}
+
+	function renderSheet() {
+		var c = S.cst, d = S.cdefs;
+		$('cName').textContent = S.inv && S.inv.pname || '';
+		$('cClassLevel').textContent = c.clsName + ' · Level ' + c.level;
+		var span = Math.max(1, c.xpNext - c.xpPrev), into = Math.max(0, Math.min(1, (c.xp - c.xpPrev) / span));
+		$('cxp').querySelector('.fill').style.width = (into * 100) + '%';
+		$('cxp').querySelector('.txt').textContent = fmt(c.xp) + ' / ' + fmt(c.xpNext) + ' experience';
+		var ready = $('cReady');
+		ready.classList.toggle('hidden', !c.ready);
+		if (c.ready) ready.innerHTML = '<b>LEVEL ' + (c.level + 1) + ' READY</b><span>' + (c.hall ? (c.hall.canTrain ? 'Train here' : esc(c.hall.name) + ' trains to ' + c.hall.cap) : 'Train at a guild hall') + '</span>';
+		$('cPtsN').textContent = c.pts;
+		$('cPts').classList.toggle('some', c.pts > 0);
+		var hall = $('cHall');
+		hall.classList.toggle('hidden', !c.hall);
+		if (c.hall) {
+			$('cHallName').textContent = c.hall.name;
+			$('cHallInfo').textContent = 'Trains to level ' + c.hall.cap + ' · you carry ' + fmt(c.gold) + ' gold · right-click a marked skill to learn';
+			var tb = $('cTrain');
+			tb.classList.toggle('hidden', !c.ready);
+			tb.classList.toggle('off', !c.hall.canTrain || c.gold < c.hall.cost);
+			tb.textContent = 'Train to level ' + (c.level + 1) + ' · ' + fmt(c.hall.cost) + ' gold';
+		}
+		var ah = '', world = false;
+		for (var a = 0; a < c.attrs.length; a++) {
+			var at = c.attrs[a], cls = at.bonus > 0 ? 'up' : at.bonus < 0 ? 'down' : '';
+			if (at.world) world = true;
+			ah += '<div class="aplate' + (at.world ? ' world' : '') + '"' + (at.world ? ' title="' + (at.world > 0 ? 'Raised' : 'Lowered') + ' by the world: ' + signed(at.world) + '"' : '') + '><span class="an">' + esc(d.attrs[a].name) + '</span><span class="av">' + at.val + '</span><span class="ab ' + cls + '">' + signed(at.bonus) + '</span></div>';
+		}
+		$('cAttrs').innerHTML = ah;
+		$('cAttrNote').classList.toggle('hidden', !world);
+		var v = c.vit || {};
+		$('cVitals').innerHTML = '<div class="row"><span>Health</span><b>' + v.hp + ' / ' + v.hpm + '</b></div><div class="row"><span>Mana</span><b>' + v.mp + ' / ' + v.mpm + '</b></div><div class="row"><span>Stamina</span><b>' + v.st + ' / ' + v.stm + '</b></div><div class="row"><span>Armour</span><b>' + v.ar + '</b></div>';
+		var r = c.res || {}, rn = [['Fire', 'fire'], ['Frost', 'frost'], ['Shock', 'shock'], ['Magic', 'magic'], ['Poison', 'poison'], ['Disease', 'disease']], rh = '';
+		rn.forEach(function (p) { rh += '<div class="row"><span>' + p[0] + '</span><b>' + (r[p[1]] || 0) + '%</b></div>'; });
+		$('cRes').innerHTML = rh;
+		var lists = { weapons: '', armour: '', magic: '', other: '' };
+		for (var i = 0; i < d.skills.length; i++) lists[d.skills[i].group] += skRow(i);
+		$('skWeapons').innerHTML = lists.weapons; $('skArmour').innerHTML = lists.armour;
+		$('skOther').innerHTML = lists.other; $('skMagic').innerHTML = lists.magic;
+	}
+
+	// What a hall could do for this skill now: 'learn', 'rank' or ''.
+	function hallOffer(i) {
+		var c = S.cst, sk = c.skills[i];
+		if (!c.hall || sk.c < 0) return '';
+		var t = c.hall.teach[i];
+		if (sk.v <= 0) return t >= 0 ? 'learn' : '';
+		var next = sk.r + 1;
+		return next <= 3 && next <= sk.c && t >= next ? 'rank' : '';
+	}
+
+	function skRow(i) {
+		var d = skDef(i), sk = S.cst.skills[i], learned = sk.v > 0, barred = sk.c < 0;
+		var cls = 'sk' + (learned ? '' : barred ? ' barred' : ' untrained') + (hallOffer(i) ? ' teach' : '') + (S.skHover === d.id ? ' sel' : '');
+		var pips = '';
+		for (var k = 0; k < 4; k++) pips += '<i class="pip' + (learned && k <= sk.r ? ' on' + (k === 3 ? ' gm' : '') : k <= sk.c ? ' can' : '') + '"></i>';
+		var cost = sk.v + 1;
+		var raise = learned ? '<span class="raise' + (S.cst.pts < cost ? ' off' : '') + '" data-act="raise" data-skill="' + d.id + '">+' + cost + '</span>' : '<span class="raise none"></span>';
+		return '<div class="' + cls + '" data-skill="' + d.id + '">' + icoHtml(d, learned) + '<span class="nm">' + esc(d.name) + '</span><span class="pips">' + pips + '</span><span class="val">' + (learned ? sk.v : '') + '</span>' + raise + '</div>';
+	}
+
+	function skillTipHtml(i) {
+		var d = skDef(i), sk = S.cst.skills[i], learned = sk.v > 0;
+		var sub = learned ? 'Skill ' + sk.v + ' · ' + RANKS[sk.r] + ' · ' + d.attr : sk.c < 0 ? 'Your class cannot learn this' : 'Untrained · ' + d.attr;
+		var h = '<div class="st-head">' + icoHtml(d, learned, '') + '<div><div class="st-name">' + esc(d.name) + '</div><div class="st-sub">' + sub + '</div></div></div>';
+		for (var k = 0; k < 4; k++) {
+			var done = learned && k <= sk.r, never = k > sk.c;
+			h += '<div class="st-rank' + (done ? ' done' : '') + (never ? ' never' : '') + (k === 3 ? ' gm' : '') + '"><div class="st-mark"><i></i></div><div><span class="st-rn">' + RANKS[k] + '</span>' + (d.live[k] ? '' : '<span class="st-later">later</span>') + '<br><span class="st-eff">' + esc(d.eff[k]) + '</span></div></div>';
+		}
+		if (sk.c < 0) {
+			var who = [];
+			S.cdefs.classes.forEach(function (cl) { if (cl.ceil[i] >= 0) who.push(cl.name); });
+			h += '<div class="st-act no">' + (who.length ? 'Taught to: ' + esc(who.join(', ')) : 'No class learns this yet') + '</div>';
+		} else {
+			var off = hallOffer(i), gold = S.cdefs.gold, needs = S.cdefs.needs;
+			if (off === 'learn') h += '<div class="st-act">Right-click to learn it here · ' + fmt(gold[0]) + ' gold</div>';
+			else if (off === 'rank') {
+				var nr = sk.r + 1;
+				h += sk.v >= needs[nr] ? '<div class="st-act">Right-click to learn ' + RANKS[nr] + ' here · ' + fmt(gold[nr]) + ' gold</div>'
+					: '<div class="st-act no">Taught here: ' + RANKS[nr] + ' needs skill ' + needs[nr] + '</div>';
+			}
+		}
+		return h;
+	}
+
+	function updateSkillTip() {
+		var tip = $('skillTip');
+		var i = S.open && S.tab === 'char' && S.cdefs && S.cst && S.cst.created && S.skHover ? skIdx(S.skHover) : -1;
+		if (i < 0) { tip.classList.add('hidden'); return; }
+		$('skillTipBody').innerHTML = skillTipHtml(i);
+		tip.classList.remove('hidden');
+		var row = document.querySelector('.sk[data-skill="' + S.skHover + '"]');
+		if (!row) { tip.classList.add('hidden'); return; }
+		var r = row.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, g = 10, m = 8;
+		var tw = tip.offsetWidth, th = tip.offsetHeight, cy = r.top + r.height / 2;
+		var x = r.left - g - tw;
+		if (x < m) x = r.right + g;
+		clampTo(tip, x, cy - th / 2, W, H, m);
+	}
+
+	// ---- character creation ----
+	function ccVals() {
+		if (!S.cc.vals) S.cc.vals = S.cdefs.attrs.map(function (a) { return a.start; });
+		return S.cc.vals;
+	}
+	function ccLeft() {
+		var v = ccVals(), used = 0;
+		for (var i = 0; i < v.length; i++) used += v[i] - S.cdefs.attrs[i].start;
+		return S.cdefs.budget - used;
+	}
+	function renderCreate() {
+		var d = S.cdefs, cl = classById(S.cc.cls), h = '';
+		d.classes.forEach(function (c) { h += '<div class="cclass' + (c.id === S.cc.cls ? ' on' : '') + '" data-cc-class="' + c.id + '">' + esc(c.name) + '</div>'; });
+		$('ccClasses').innerHTML = h || '<div class="cnote">No classes found (AshanCore_Classes.ini).</div>';
+		if (cl) {
+			var start = cl.start.map(function (id) { return skDef(skIdx(id)).name; }).join(' and ');
+			$('ccClassInfo').innerHTML = esc(cl.desc) + '<br><b>Health</b> ' + cl.hp + ' + ' + cl.hpLvl + ' a level · <b>Mana</b> ' + (cl.sp || cl.spLvl ? cl.sp + ' + ' + cl.spLvl + ' a level' : 'none') + ' · <b>Starts with</b> ' + esc(start);
+		} else $('ccClassInfo').textContent = 'Choose a class. It decides what you can ever learn, and how far.';
+		var v = ccVals(), left = ccLeft(), ah = '';
+		for (var i = 0; i < d.attrs.length; i++) {
+			var a = d.attrs[i], b = bonusOf(v[i]);
+			ah += '<div class="ccattr"><span class="an">' + esc(a.name) + '</span><span class="av">' + v[i] + '</span><span class="ab">' + signed(b) + '</span><div class="pm"><span class="' + (v[i] > a.min ? '' : 'off') + '" data-cc-attr="' + i + '" data-d="-1">−</span><span class="' + (v[i] < a.max && left > 0 ? '' : 'off') + '" data-cc-attr="' + i + '" data-d="1">+</span></div></div>';
+		}
+		$('ccAttrs').innerHTML = ah;
+		$('ccLeft').textContent = left + ' point' + (left === 1 ? '' : 's') + ' left of ' + d.budget;
+		var sh = '';
+		if (cl) {
+			cl.start.forEach(function (id) { var x = skIdx(id); sh += '<span class="ccsk fixed">' + icoHtml(skDef(x), true, '') + esc(skDef(x).name) + '</span>'; });
+			for (var j = 0; j < d.skills.length; j++) {
+				if (cl.ceil[j] < 0 || cl.start.indexOf(d.skills[j].id) >= 0) continue;
+				var on = S.cc.picks.indexOf(d.skills[j].id) >= 0;
+				sh += '<span class="ccsk' + (on ? ' on' : '') + '" data-cc-skill="' + d.skills[j].id + '">' + icoHtml(d.skills[j], on, '') + esc(d.skills[j].name) + '</span>';
+			}
+		}
+		$('ccSkills').innerHTML = sh;
+		$('ccPicked').textContent = cl ? S.cc.picks.length + ' of ' + d.extraSkills + ' chosen' : '';
+		var why = !cl ? 'Choose a class.' : left !== 0 ? 'Spend all ' + d.budget + ' points (' + left + ' left).' : S.cc.picks.length !== d.extraSkills ? 'Choose ' + d.extraSkills + ' more skills.' : '';
+		$('ccWhy').textContent = why;
+		document.querySelector('[data-act="create"]').classList.toggle('off', !!why);
+	}
+	function ccClick(t) {
+		var c = closestData(t, 'ccClass'), a = closestData(t, 'ccAttr'), k = closestData(t, 'ccSkill');
+		if (c) { if (S.cc.cls !== c.dataset.ccClass) { S.cc.cls = c.dataset.ccClass; S.cc.picks = []; } }
+		else if (a) {
+			var i = +a.dataset.ccAttr, dlt = +a.dataset.d, v = ccVals(), at = S.cdefs.attrs[i];
+			if (dlt > 0 && v[i] < at.max && ccLeft() > 0) v[i]++;
+			if (dlt < 0 && v[i] > at.min) v[i]--;
+		} else if (k) {
+			var id = k.dataset.ccSkill, p = S.cc.picks.indexOf(id);
+			if (p >= 0) S.cc.picks.splice(p, 1); else if (S.cc.picks.length < S.cdefs.extraSkills) S.cc.picks.push(id);
+		} else return false;
+		renderCreate();
+		return true;
+	}
+	function ccSend() {
+		if (!S.cc.cls || ccLeft() !== 0 || S.cc.picks.length !== S.cdefs.extraSkills) return;
+		send('char|create|' + S.cc.cls + '|' + ccVals().join(',') + '|' + S.cc.picks.join('|'));
+	}
+
+	function charMsg(text, ok) {
+		var m = $('cMsg');
+		m.textContent = text;
+		m.classList.toggle('no', !ok);
+		m.classList.remove('hidden');
+		clearTimeout(S.msgTimer);
+		S.msgTimer = setTimeout(function () { m.classList.add('hidden'); }, 4000);
+	}
+
+	// Clicks on the Character tab. Left: raise, train, creation; right-click a marked skill at a hall: learn it or its next rank.
+	function charDown(t, button) {
+		if (!S.cdefs) return false;
+		if (S.cst && !S.cst.created && button === 0) {
+			var act = closestData(t, 'act');
+			if (act && act.dataset.act === 'create') { ccSend(); return true; }
+			return ccClick(t);
+		}
+		if (!S.cst || !S.cst.created) return false;
+		if (button === 0) {
+			var b = closestData(t, 'act');
+			if (!b) return false;
+			if (b.dataset.act === 'raise') send('char|raise|' + b.dataset.skill);
+			else if (b.dataset.act === 'train') send('char|train');
+			return true;
+		}
+		if (button === 2) {
+			var row = closestData(t, 'skill');
+			if (!row) return false;
+			var off = hallOffer(skIdx(row.dataset.skill));
+			if (off) send('char|' + off + '|' + row.dataset.skill);
+			return true;
+		}
+		return false;
 	}
 
 	// ---------------- tabs ----------------
@@ -121,6 +331,8 @@
 		for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
 		setHover('');
 		updateTooltip(true);
+		S.skHover = '';
+		if (t === 'char') renderCharPage(); else $('skillTip').classList.add('hidden');
 	}
 
 	function itemEl(it, cls) {
@@ -343,6 +555,7 @@
 			if (tab) { setTab(tab.dataset.tab); return; }
 			if (t && t.id === 'lvlup') { setTab('char'); return; }
 		}
+		if (S.tab === 'char') { charDown(t, e.button); return; }
 		var item = closestData(t, 'u'), belt = closestData(t, 'belt');
 		if (e.button === 2) {
 			if (heldItem()) return;
@@ -376,6 +589,14 @@
 		if (!S.open) return;
 		var t = document.elementFromPoint(S.mx, S.my), item = S.tab === 'pack' ? closestData(t, 'u') : null;
 		setHover(item ? item.dataset.u : '');
+		if (S.tab === 'char') {
+			var sr = closestData(t, 'skill'), id = sr && sr.classList.contains('sk') ? sr.dataset.skill : '';
+			if (id !== S.skHover) {
+				var old = document.querySelector('.sk.sel'); if (old) old.classList.remove('sel');
+				S.skHover = id; if (sr && id) sr.classList.add('sel');
+				updateSkillTip();
+			}
+		}
 		updateHeld(); updateGhost(); updateTooltip();
 	}
 
@@ -426,6 +647,7 @@
 	frame9($('panel'), 26, true);
 	frame9($('tooltip'), 18, false);
 	frame9($('tipWorn'), 18, false);
+	frame9($('skillTip'), 18, false);
 
 	// ---------------- API for the game ----------------
 	window.AshanUI = {
@@ -441,7 +663,7 @@
 			$('cursor').classList.toggle('hidden', !o);
 			S.shift = false;
 			if (o) setTab('pack');
-			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
+			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
 		},
@@ -449,14 +671,21 @@
 		hud: function (h) { renderHud(h); },
 		shift: function (b) { S.shift = !!b; updateTooltip(true); },
 		setTab: function (t) { setTab(t); },
+		charDefs: function (d) { S.cdefs = d; if (S.tab === 'char') renderCharPage(); },
+		charState: function (c) { S.cst = c; if (S.tab === 'char') renderCharPage(); },
+		charMsg: function (text, ok) { charMsg(text, ok); },
 		calib: function () { send('calib|' + S.mx + '|' + window.innerWidth); },
-		// UI autopilot: count what is drawn and tell the game ("test|page|<items>|<held>|<state seq>|<open tab>|").
+		// UI autopilot: count what is drawn and tell the game
+		// ("test|page|<items>|<held>|<state seq>|<open tab>|<skill rows>|<sheet level>|<create shown>|").
 		selfCheck: function () {
 			var n = document.querySelectorAll('#grid .item').length;
 			var h = heldItem() ? 1 : 0;
 			var shown = S.tab === 'pack' ? !$('pagePack').classList.contains('hidden') && $('pageChar').classList.contains('hidden')
 				: !$('pageChar').classList.contains('hidden') && $('pagePack').classList.contains('hidden');
-			send('test|page|' + n + '|' + h + '|' + (S.inv && S.inv.seq != null ? S.inv.seq : '') + '|' + (shown ? S.tab : 'mismatch') + '|');
+			var rows = document.querySelectorAll('#cSheet .sk').length;
+			var lv = S.cst && S.cst.created ? ($('cClassLevel').textContent.match(/Level (\d+)/) || [0, ''])[1] : '';
+			var cr = $('cCreate').classList.contains('hidden') ? 0 : 1;
+			send('test|page|' + n + '|' + h + '|' + (S.inv && S.inv.seq != null ? S.inv.seq : '') + '|' + (shown ? S.tab : 'mismatch') + '|' + rows + '|' + lv + '|' + cr + '|');
 		}
 	};
 	renderBelt(null);

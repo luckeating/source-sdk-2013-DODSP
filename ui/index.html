@@ -12,7 +12,7 @@
 <div id="hud">
 	<img id="reticle" src="../art/reticle.png" alt="">
 	<div id="prompt" class="hidden"><span class="key"></span><span class="verb"></span><span class="name"></span></div>
-	<div id="enemy" class="hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
+	<div id="enemy" class="hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div><div class="info"></div></div>
 	<div id="overPlate" class="hidden">Over-encumbered: your pack is full</div>
 </div>
 
@@ -63,32 +63,56 @@
 		<div id="overflow" class="hidden"><span>No room for these - make space, or drop them</span><div id="overflowList"></div></div>
 	</div>
 
-	<!-- Character: the numbers that used to sit in the Pack's top right. The skill book joins it with the levelling rework. -->
+	<!-- Character (0.5.0): Might and Magic VII's sheet in Dark Messiah's colours (Draft F2). Before a character exists the
+	     same page holds character creation. The game owns the character; the page sends char|verb|args. -->
 	<div id="pageChar" class="page hidden">
-		<div class="chead"><span id="cName"></span><span id="cLevel"></span></div>
-		<div id="cxp"><div class="bar"><div class="fill"></div></div><div class="txt"></div></div>
-		<div id="cPoints" class="hidden"></div>
-		<div class="ccols">
-			<div class="csec">
-				<div class="ctitle">Vitals</div>
-				<div class="row"><span>Health</span><b id="cHealth">-</b></div>
-				<div class="row"><span>Magicka</span><b id="cMagicka">-</b></div>
-				<div class="row"><span>Stamina</span><b id="cStamina">-</b></div>
-				<div class="ctitle">Combat</div>
-				<div class="row"><span>Weapon damage</span><b id="cDamage">-</b></div>
-				<div class="row"><span>Armour rating</span><b id="cArmour">-</b></div>
+		<div id="cCreate" class="hidden">
+			<div class="ctitle">Create your character</div>
+			<div class="cstep">1 · Class</div>
+			<div id="ccClasses"></div>
+			<div id="ccClassInfo"></div>
+			<div class="cstep">2 · Attributes <span id="ccLeft"></span></div>
+			<div id="ccAttrs"></div>
+			<div class="cstep">3 · Two more skills <span id="ccPicked"></span></div>
+			<div id="ccSkills"></div>
+			<div id="ccGo"><button type="button" class="cbtn" data-act="create">Begin</button><span id="ccWhy"></span></div>
+		</div>
+		<div id="cSheet" class="hidden">
+			<div id="cHead">
+				<div id="cPortrait"><div id="cPortraitSlot"></div><img src="../art/portrait_ring.png" alt=""></div>
+				<div id="cWho">
+					<div><span id="cName"></span><span id="cClassLevel"></span></div>
+					<div id="cxp"><div class="bar"><div class="fill"></div></div><div class="txt"></div></div>
+				</div>
+				<div id="cReady" class="hidden"></div>
+				<div id="cPts"><b id="cPtsN">0</b><span>skill points</span></div>
 			</div>
-			<div class="csec">
-				<div class="ctitle">Resistances</div>
-				<div class="row"><span>Fire</span><b id="cFire">-</b></div>
-				<div class="row"><span>Frost</span><b id="cFrost">-</b></div>
-				<div class="row"><span>Shock</span><b id="cShock">-</b></div>
-				<div class="row"><span>Magic</span><b id="cMagic">-</b></div>
-				<div class="row"><span>Poison</span><b id="cPoison">-</b></div>
-				<div class="row"><span>Disease</span><b id="cDisease">-</b></div>
+			<div id="cHall" class="hidden"><span id="cHallName"></span><span id="cHallInfo"></span><button type="button" class="cbtn" id="cTrain" data-act="train">Train</button></div>
+			<div id="cCols">
+				<div class="ccol" id="cColA">
+					<div class="ctitle">Attributes</div>
+					<div id="cAttrs"></div>
+					<div id="cAttrNote" class="cnote hidden">The marked plate was changed by the world.</div>
+					<div class="ctitle">Vitals</div>
+					<div id="cVitals"></div>
+					<div class="ctitle">Resistances</div>
+					<div id="cRes"></div>
+				</div>
+				<div class="ccol" id="cColB">
+					<div class="ctitle"><img class="gico" src="../art/skills/sword_on.png" alt="">Weapons</div>
+					<div class="sklist" id="skWeapons"></div>
+					<div class="ctitle"><img class="gico" src="../art/skills/stoneshield_on.png" alt="">Armour</div>
+					<div class="sklist" id="skArmour"></div>
+				</div>
+				<div class="ccol" id="cColC">
+					<div class="ctitle"><img class="gico" src="../art/skills/eye_on.png" alt="">Other</div>
+					<div class="sklist" id="skOther"></div>
+					<div class="ctitle"><img class="gico" src="../art/skills/burst_on.png" alt="">Magic</div>
+					<div class="sklist" id="skMagic"></div>
+				</div>
 			</div>
 		</div>
-		<div class="cnote">Skills and spending points arrive with the levelling rework.</div>
+		<div id="cMsg" class="hidden"></div>
 	</div>
 	<div id="panelBottom"></div>
 </div>
@@ -117,6 +141,7 @@
 </div>
 
 <div id="tooltip" class="dmpanel dmsmall hidden"><div id="tipBody"></div></div>
+<div id="skillTip" class="dmpanel dmsmall hidden"><div id="skillTipBody"></div></div>
 <div id="tipWorn" class="dmpanel dmsmall hidden"><div class="wornLabel">Worn</div><div id="tipWornBody"></div></div>
 <div id="held" class="hidden"><img alt=""><span class="count"></span></div>
 <div id="cursor" class="hidden"></div>

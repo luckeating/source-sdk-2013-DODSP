@@ -151,7 +151,64 @@ namespace Ashan::Settings
 		float compareDelay{ 0.8f };
 	};
 
+	// The character system (0.5.0): Might and Magic VII's classes, attributes, skills, ranks, experience and training.
+	// AshanCore owns the character; Skyrim's own skills, health, magicka, armour and so on are set from it.
+	struct Character
+	{
+		// 0 = vanilla Skyrim levelling and skills (nothing below is touched).
+		bool enable{ true };
+		// Off-hand weapons need the rank Might and Magic VII asked for: a dagger needs Expert Dagger, a sword Master Sword;
+		// other weapons never go in the left hand. 0 = Skyrim's rule (anything one-handed).
+		bool offHandRules{ true };
+		// Keep Skyrim's own player level equal to the Ashan level (levelled lists, encounter zones and NPC level
+		// checks read it). 0 = leave Skyrim's level where it is.
+		bool syncVanillaLevel{ true };
+		// A corner message for experience and "level ready".
+		bool xpMessages{ true };
+
+		// Health, magicka and stamina. Might and Magic VII's class numbers are multiplied up to Skyrim's scale.
+		float healthScale{ 2.5f };
+		float magickaScale{ 5.0f };
+		float staminaBase{ 100.0f };
+		float staminaPerLevel{ 5.0f };
+		float staminaPerEndurance{ 10.0f };  // per point of Endurance bonus (the bonus curve, not the raw number)
+
+		// Skyrim's skill values (0-100) from Ashan skill points: base + perPoint x "attack" points, +perAccuracy x the
+		// Accuracy bonus for weapons. Untrained = base.
+		float vanillaBase{ 15.0f };
+		float vanillaPerPoint{ 4.0f };
+		float vanillaPerAccuracy{ 2.0f };
+
+		// Rank effects and attributes in Skyrim units.
+		float armourPerPoint{ 3.0f };      // Might and Magic's "+1 armour class" = this much Skyrim armour rating
+		float damagePerPoint{ 0.01f };     // "+1 damage per point" = +1% weapon damage
+		float mightDamage{ 0.03f };        // per point of Might bonus
+		float recoveryPerPoint{ 0.01f };   // "bonus to recovery per point" = +1% weapon speed
+		float speedRecovery{ 0.01f };      // per point of Speed bonus
+		float recoveryCap{ 1.5f };         // weapon speed never above x1.5
+		float luckResist{ 1.0f };          // % to every resistance per point of Luck bonus
+
+		// Experience: a kill is worth killScale x victimLevel ^ killExponent; a finished quest questXP; a discovered
+		// place discoverXP x your level. Learning adds its percent.
+		float xpKillScale{ 20.0f };
+		float xpKillExponent{ 1.5f };
+		float xpQuest{ 500.0f };
+		float xpDiscover{ 50.0f };
+
+		// Character creation (Might and Magic VII: 50 points to share out) and skill points given at level 1.
+		int creationBudget{ 50 };
+		int startSkillPoints{ 0 };
+
+		// Gold a teacher asks: learning a skill (Normal) and each rank; training a level costs level x trainGoldPerLevel.
+		int learnGold{ 500 };
+		int expertGold{ 2000 };
+		int masterGold{ 5000 };
+		int grandGold{ 8000 };
+		int trainGoldPerLevel{ 100 };
+	};
+
 	void Load();
-	const Movement& GetMovement();
-	const UI&       GetUI();
+	const Movement&  GetMovement();
+	const UI&        GetUI();
+	const Character& GetCharacter();
 }

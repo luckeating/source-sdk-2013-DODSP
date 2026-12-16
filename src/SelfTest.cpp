@@ -1,5 +1,6 @@
 #include "SelfTest.h"
 
+#include "Character.h"
 #include "Inventory.h"
 #include "Overlay.h"
 #include "UI.h"
@@ -23,6 +24,7 @@ namespace Ashan::SelfTest
 		constexpr RE::FormID kArrow = 0x0001397D;       // IronArrow       1x3 x100
 		constexpr RE::FormID kHelmet = 0x00012E4D;      // ArmorIronHelmet 2x2
 		constexpr RE::FormID kPotion = 0x0003EADD;      // RestoreHealth01 1x1 x5
+		constexpr RE::FormID kGold = 0x0000000F;        // Gold001 (the character steps pay halls with it)
 
 		struct Step
 		{
@@ -366,9 +368,98 @@ namespace Ashan::SelfTest
 								   g_note = "room again";
 								   return !P()->IsOverEncumbered() && Inv::WouldAcceptPickup(F(kPotion), 1) && Invariants() ? 1 : -1;
 							   } });
+			// ---- the character (0.5.0). The real character is put aside for these steps and comes back in Finish. ----
+			g_steps.push_back({ "character: a Warrior is created by the rules (C1-C5)", [] {
+								   Char::TestBackup();
+								   const auto err = Char::TestCreate("warrior");
+								   const auto s = Char::Snap("sword");
+								   const auto v = Char::Validate();
+								   g_note = std::format("level {}, sword {} rank {}, {} points{}{}", s.level, s.value, s.rank, s.unspent, err.empty() ? "" : " - " + err, v.empty() ? "" : " - " + v);
+								   return err.empty() && v.empty() && s.created && s.level == 1 && s.value == 1 && s.rank == 0 && s.unspent == 0 ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: Skyrim's values follow the sheet (C6)", [] {
+								   if (g_waitCount++ < 30) return 0;  // two applies
+								   const auto v = Char::Validate();
+								   g_note = v.empty() ? std::format("one-handed {:.0f}", Char::VanillaSkillFor("sword")) : v;
+								   return v.empty() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: the page draws the sheet", [] {
+								   if (g_waitCount++ == 0) {
+									   g_pageReport.clear();
+									   Overlay::PostScript("window.AshanUI && (AshanUI.setTab('char'), AshanUI.selfCheck());");
+									   return 0;
+								   }
+								   std::vector<std::string> f;
+								   for (std::size_t a = 0, b; a <= g_pageReport.size(); a = b + 1) {
+									   b = g_pageReport.find('|', a);
+									   if (b == std::string::npos) b = g_pageReport.size();
+									   f.push_back(g_pageReport.substr(a, b - a));
+								   }
+								   if (f.size() < 9 || f[7] != "1") {
+									   if (g_waitCount % 10 == 0) Overlay::PostScript("window.AshanUI && (AshanUI.setTab('char'), AshanUI.selfCheck());");
+									   return 0;
+								   }
+								   g_note = std::format("{} skill rows, level {}, creation page {}", f[6], f[7], f[8] == "1" ? "shown" : "hidden");
+								   return f[6] == "37" && f[8] == "0" ? 1 : -1;
+							   },
+				6.0f });
+			g_steps.push_back({ "character: no points, no raise", [] {
+								   Char::Command({ "char", "raise", "sword" });
+								   g_note = Char::LastResult();
+								   return Char::Snap("sword").value == 1 && g_note.starts_with("no:") ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: experience readies a level, it does not give one", [] {
+								   Char::TestAddXP(1000);
+								   const auto s = Char::Snap("sword");
+								   g_note = std::format("{} experience, level {}", s.xp, s.level);
+								   return s.xp >= 1000 && s.level == 1 ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: training at the lab hall gives level 2 and 5 points", [] {
+								   const auto hall = Char::InHall();
+								   if (hall.empty()) {
+									   g_note = "the lab is not a hall (AshanCore_Trainers.ini [MoveLab])";
+									   return -1;
+								   }
+								   Add(kGold, 3000);
+								   Char::Command({ "char", "train" });
+								   const auto s = Char::Snap("sword");
+								   g_note = std::format("{} - level {}, {} points - {}", hall, s.level, s.unspent, Char::LastResult());
+								   return s.level == 2 && s.unspent == 5 ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: raising costs n+1 (1>2 is 2, 2>3 is 3, then 4 is too dear)", [] {
+								   Char::Command({ "char", "raise", "sword" });
+								   Char::Command({ "char", "raise", "sword" });
+								   Char::Command({ "char", "raise", "sword" });
+								   const auto s = Char::Snap("sword");
+								   g_note = std::format("sword {}, {} points left - {}", s.value, s.unspent, Char::LastResult());
+								   return s.value == 3 && s.unspent == 0 ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: Expert waits for skill 4 (C4)", [] {
+								   Char::Command({ "char", "rank", "sword" });
+								   g_note = Char::LastResult();
+								   return Char::Snap("sword").rank == 0 && g_note.starts_with("no:") ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: a hall teaches a new skill for gold", [] {
+								   Char::Command({ "char", "learn", "axe" });
+								   const auto s = Char::Snap("axe");
+								   g_note = Char::LastResult();
+								   return s.value == 1 && s.rank == 0 ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: a class ceiling holds (Warrior never learns Fire Magic, C2)", [] {
+								   Char::Command({ "char", "learn", "fire" });
+								   g_note = Char::LastResult();
+								   return Char::Snap("fire").value == 0 && g_note.starts_with("no:") ? 1 : -1;
+							   } });
+			g_steps.push_back({ "character: the ledger is whole (C1-C6)", [] {
+								   if (g_waitCount++ < 30) return 0;
+								   const auto v = Char::Validate();
+								   g_note = v.empty() ? "no contradictions" : v;
+								   return v.empty() ? 1 : -1;
+							   } });
 			g_steps.push_back({ "nothing lost, nothing duplicated", [] {
 								   // Every test form is at baseline + what the test still holds (dropped/drunk accounted for).
 								   for (const auto& [id, n] : g_added) {
+									   if (id == kGold) continue;  // spent at the lab hall on purpose
 									   const int expect = g_baseline[id] + n;
 									   if (Count(id) != expect) {
 										   g_note = std::format("form {:08X}: {} carried, {} expected", id, Count(id), expect);

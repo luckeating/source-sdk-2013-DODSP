@@ -1,5 +1,7 @@
 #include "Hud.h"
 
+#include "Character.h"
+
 #include "Inventory.h"
 #include "Json.h"
 #include "Overlay.h"
@@ -107,8 +109,12 @@ namespace Ashan::Hud
 			}
 			auto* o = a_p->AsActorValueOwner();
 			auto av = [o](RE::ActorValue a_v) { return o ? static_cast<int>(std::lround(o->GetActorValue(a_v))) : 0; };
-			c.n("lvl", a_p->GetLevel()).n("xp", static_cast<int>(xp)).n("xpMax", static_cast<int>(th));
-			c.n("pts", a_p->GetPlayerRuntimeData().perkCount).b("up", th > 0.0f && xp >= th);
+			if (Settings::GetCharacter().enable) {
+				Char::AddHudFields(c);  // the character owns level, experience and points
+			} else {
+				c.n("lvl", a_p->GetLevel()).n("xp", static_cast<int>(xp)).n("xpMax", static_cast<int>(th));
+				c.n("pts", a_p->GetPlayerRuntimeData().perkCount).b("up", th > 0.0f && xp >= th);
+			}
 			c.n("ar", av(RE::ActorValue::kDamageResist));
 			c.n("rFire", av(RE::ActorValue::kResistFire)).n("rFrost", av(RE::ActorValue::kResistFrost)).n("rShock", av(RE::ActorValue::kResistShock));
 			c.n("rMagic", av(RE::ActorValue::kResistMagic)).n("rPoison", av(RE::ActorValue::kPoisonResist)).n("rDisease", av(RE::ActorValue::kResistDisease));
@@ -139,7 +145,24 @@ namespace Ashan::Hud
 					if (actor && !actor->IsDead() && actor->IsHostileToActor(player)) {
 						float ec = 0, em = 0;
 						const float p = Pct(actor, RE::ActorValue::kHealth, ec, em);
-						enemy = Json::Obj().s("name", actor->GetDisplayFullName() ? actor->GetDisplayFullName() : "").n("pct", static_cast<int>(p * 1000)).str();
+						Json::Obj eo;
+						eo.s("name", actor->GetDisplayFullName() ? actor->GetDisplayFullName() : "").n("pct", static_cast<int>(p * 1000));
+						// Identify Monster (Might and Magic VII): Normal health, Expert level, Grandmaster resistances.
+						const int idr = Char::IdentifyMonsterRank();
+						if (idr >= 0) {
+							eo.n("hpv", static_cast<int>(ec)).n("hpm", static_cast<int>(em));
+						}
+						if (idr >= 1) {
+							eo.n("lvl", actor->GetLevel());
+						}
+						if (idr >= 3) {
+							auto* ov = actor->AsActorValueOwner();
+							auto  rv = [ov](RE::ActorValue v) { return ov ? static_cast<int>(std::lround(ov->GetActorValue(v))) : 0; };
+							eo.s("res", std::format("Fire {}% · Frost {}% · Shock {}% · Magic {}% · Poison {}%", rv(RE::ActorValue::kResistFire),
+											rv(RE::ActorValue::kResistFrost), rv(RE::ActorValue::kResistShock), rv(RE::ActorValue::kResistMagic),
+											rv(RE::ActorValue::kPoisonResist)));
+						}
+						enemy = eo.str();
 					} else if (auto* base = ref->GetBaseObject()) {
 						RE::BSString text;
 						if (base->GetActivateText(ref.get(), text) && text.c_str()) {
