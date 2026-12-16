@@ -81,7 +81,13 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 .tab.on::after { content: ""; position: absolute; left: 50%; bottom: -21px; width: 44px; height: 32px; margin-left: -22px;
 	background: url(../art/frame/t2.png) 0 0 / 100% 100% no-repeat; }
 .tab.dim, .tab.dim:hover { color: #5f5a51; }
-#pageChar { padding: 10px 40px 0; }
+#pageChar { padding: 10px 40px 20px; flex: 1; min-height: 0; overflow-y: auto; }
+body.open.tabfull .vial, body.open.tabfull #belt, body.open.tabfull #panelBottom { display: none; }
+/* A thin scrollbar in the frame's colours, for pages that outgrow the panel. */
+#pageChar::-webkit-scrollbar { width: 8px; }
+#pageChar::-webkit-scrollbar-track { background: rgba(0, 0, 0, .35); }
+#pageChar::-webkit-scrollbar-thumb { background: #4a463e; border: 1px solid #1a1815; }
+#pageChar::-webkit-scrollbar-thumb:hover { background: #6b6457; }
 #pageChar .chead { display: flex; justify-content: space-between; align-items: baseline; }
 #cName { font-family: Cinzel, serif; font-size: 22px; color: #e6e2d6; }
 #cLevel { font-family: Cinzel, serif; font-size: 16px; color: #e9d38c; letter-spacing: 1px; }

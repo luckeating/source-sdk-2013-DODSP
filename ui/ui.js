@@ -112,6 +112,8 @@
 	function setTab(t) {
 		if (!TABS[t] || heldItem()) return;                // a carried item stays on the Pack page
 		S.tab = t;
+		// Pages other than Pack hide the vials and the belt: their numbers are on the page, and the page needs the room.
+		document.body.classList.toggle('tabfull', t !== 'pack');
 		for (var k in TABS) $(TABS[k]).classList.toggle('hidden', k !== t);
 		var tabs = document.querySelectorAll('.tab');
 		for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
@@ -437,7 +439,7 @@
 			$('cursor').classList.toggle('hidden', !o);
 			S.shift = false;
 			if (o) setTab('pack');
-			if (!o) { S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
+			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
 		},
