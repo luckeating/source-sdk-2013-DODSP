@@ -13,18 +13,37 @@ namespace Ashan::UI
 	namespace
 	{
 		std::atomic<bool> g_open{ false };
-		std::atomic<bool> g_gameLoaded{ false };  // a save is loaded (main menu: nothing reads the player)
+		std::atomic<bool> g_gameLoaded{ false };  // been in the world at least once (log line only)
+		bool              g_inWorld = false;      // this frame: player in the world, no main menu / loading screen
 		float             g_cx = 0, g_cy = 0;  // cursor, view pixels
 		std::string       g_hovered;           // unit under the cursor (the page reports it)
 		bool              g_gameHeld[3]{};     // mouse buttons the game saw go down (it must also see them go up)
 		bool              g_problemShown = false;
+
+		// In a game: the player is in the world and neither the main menu nor a loading screen is up. (Not "a save was
+		// loaded": coc from the main menu sends no load/new-game message - 0.3.1 waited for one and never started.)
+		bool InWorld()
+		{
+			auto* ui = RE::UI::GetSingleton();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!ui || !player || !player->Is3DLoaded()) {
+				return false;
+			}
+			if (ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
+				return false;
+			}
+			if (!g_gameLoaded.exchange(true)) {
+				SKSE::log::info("ui: in the world - the pack and HUD start");
+			}
+			return true;
+		}
 
 		// The game is being played: no vanilla menu that pauses, owns the cursor or is modal, player in the world.
 		bool GameplayContext()
 		{
 			auto* ui = RE::UI::GetSingleton();
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!g_gameLoaded || !ui || !player || !player->Is3DLoaded() || ui->GameIsPaused()) {
+			if (!g_inWorld || !ui || !player || ui->GameIsPaused()) {
 				return false;
 			}
 			for (const auto& m : ui->menuStack) {
@@ -102,6 +121,7 @@ namespace Ashan::UI
 
 		void MainTick()
 		{
+			g_inWorld = InWorld();
 			const bool ctx = GameplayContext();
 			if (g_open && !ctx) {
 				SetInventoryOpen(false);  // a vanilla menu (dialogue, container, console...) took over
@@ -118,7 +138,7 @@ namespace Ashan::UI
 				}
 			}
 			RunPageCommands();
-			if (!g_gameLoaded) {
+			if (!g_inWorld) {
 				return;  // main menu / loading: the player and the HUD movie are not ours to touch yet
 			}
 			static bool first = true;
@@ -292,9 +312,7 @@ namespace Ashan::UI
 
 	void OnGameLoaded()
 	{
-		if (!g_gameLoaded.exchange(true)) {
-			SKSE::log::info("ui: a game is loaded - the pack and HUD start");
-		}
+		SKSE::log::info("ui: game loaded");
 	}
 
 	bool InventoryOpen() { return g_open.load(); }
