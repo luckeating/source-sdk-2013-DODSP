@@ -2,6 +2,7 @@
 
 #include "Character.h"
 #include "Hud.h"
+#include "Sounds.h"
 #include "Inventory.h"
 #include "Overlay.h"
 #include "SelfTest.h"
@@ -153,6 +154,7 @@ namespace Ashan::UI
 			}
 			Inv::Tick();
 			Char::Tick();
+			Sounds::Tick();
 			Hud::Tick(ctx);
 			SelfTest::Tick();
 		}
@@ -319,6 +321,7 @@ namespace Ashan::UI
 		}
 		Inv::OnDataLoaded();
 		Char::OnDataLoaded();
+		Sounds::Load();
 	}
 
 	void OnGameLoaded()

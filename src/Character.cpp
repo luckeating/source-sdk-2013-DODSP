@@ -1,5 +1,6 @@
 #include "Character.h"
 
+#include "ItemRules.h"
 #include "Overlay.h"
 #include "Settings.h"
 
@@ -574,15 +575,6 @@ namespace Ashan::Char
 			int  leather{ 0 }, chain{ 0 }, plate{ 0 };
 			bool shield{ false };
 		};
-		bool LooksLikeChain(const RE::TESObjectARMO* a_a)
-		{
-			const char* n = a_a->GetName();
-			if (!n) {
-				return false;
-			}
-			const auto s = Lower(n);
-			return s.find("chain") != std::string::npos || s.find("mail") != std::string::npos || s.find("scale") != std::string::npos;
-		}
 		Worn WornArmour(RE::PlayerCharacter* a_p)
 		{
 			using S = RE::BGSBipedObjectForm::BipedObjectSlot;
@@ -595,7 +587,7 @@ namespace Ashan::Char
 				}
 				if (a->IsShield()) {
 					w.shield = true;
-				} else if (LooksLikeChain(a) && (a->IsLightArmor() || a->IsHeavyArmor())) {
+				} else if (ItemRules::MaterialOf(a) == "chain") {  // one owner for "what is it made of": ItemRules
 					++w.chain;
 				} else if (a->IsHeavyArmor()) {
 					++w.plate;

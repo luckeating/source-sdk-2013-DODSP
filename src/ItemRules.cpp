@@ -384,6 +384,27 @@ namespace Ashan::ItemRules
 		}
 	}
 
+	std::string MaterialOf(RE::TESBoundObject* a_obj)
+	{
+		auto* a = a_obj ? a_obj->As<RE::TESObjectARMO>() : nullptr;
+		if (!a) {
+			return "";
+		}
+		const bool heavy = a->IsHeavyArmor(), light = a->IsLightArmor();
+		if (!heavy && !light) {
+			return "cloth";
+		}
+		bool chain = a->HasKeywordString("AshanArmorChain");
+		if (!chain) {
+			std::string n = a->GetName() ? a->GetName() : "";
+			for (auto& c : n) {
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			}
+			chain = n.find("chain") != std::string::npos || n.find("mail") != std::string::npos || n.find("scale") != std::string::npos;
+		}
+		return chain ? "chain" : heavy ? "heavy" : "light";
+	}
+
 	void Load()
 	{
 		std::scoped_lock l(g_lock);
@@ -433,6 +454,7 @@ namespace Ashan::ItemRules
 		}
 		const auto* def = FindType(type);
 		r.type = type;
+		r.material = MaterialOf(a_obj);
 		r.typeLabel = def ? def->label : "Item";
 		r.w = shape.w;
 		r.h = shape.h;

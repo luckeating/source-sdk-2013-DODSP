@@ -2,6 +2,7 @@
 
 #include "Grid.h"
 #include "ItemRules.h"
+#include "Sounds.h"
 
 #include <atomic>
 #include "Json.h"
@@ -530,7 +531,8 @@ namespace Ashan::Inv
 				g_pack.Renumber(a_key, a_idx, v->Units());
 			}
 			RE::ActorEquipManager::GetSingleton()->EquipObject(player, v->obj, xl, count,
-				v->obj->GetFormType() == RE::FormType::Weapon ? HandSlot(left) : nullptr);
+				v->obj->GetFormType() == RE::FormType::Weapon ? HandSlot(left) : nullptr, true, false, !Sounds::MuteVanillaEquip());
+			Sounds::Item(v->obj, Sounds::Event::kEquip);
 			SKSE::log::info("pack: equip {} ({}) to {}", v->name, a_key, a_slot);
 			return true;
 		}
@@ -548,7 +550,8 @@ namespace Ashan::Inv
 			}
 			ExpectFloat(a_key);
 			RE::ActorEquipManager::GetSingleton()->UnequipObject(player, v->obj, a_left ? v->wornListL : v->wornListR, n,
-				v->obj->GetFormType() == RE::FormType::Weapon ? HandSlot(a_left) : nullptr);
+				v->obj->GetFormType() == RE::FormType::Weapon ? HandSlot(a_left) : nullptr, true, false, !Sounds::MuteVanillaEquip());
+			Sounds::Item(v->obj, Sounds::Event::kUnequip);
 			SKSE::log::info("pack: unequip {} from {}", v->name, a_slot);
 			return true;
 		}
@@ -882,12 +885,24 @@ namespace Ashan::Inv
             }
 		};
 		bool changed = true;
+		// Item sounds (Sounds.h): every way an item is handled plays its one sound, a drop its whoosh then the landing.
+		auto sound = [&](const std::string& a_key, Sounds::Event a_e) {
+			if (const auto* sv = FindVar(a_key)) {
+				Sounds::Item(sv->obj, a_e);
+			}
+		};
 		if (verb == "lift" && uid) {
 			changed = g_pack.Lift(*uid);
+			if (changed) {
+				sound(uid->key, Sounds::Event::kLift);
+			}
 		} else if (verb == "place" && uid) {
 			Grid::UnitId out;
 			const auto   r = g_pack.Place(*uid, num(2), num(3), &out);
 			changed = r == Grid::PlaceResult::kPlaced || r == Grid::PlaceResult::kSwapped;
+			if (changed) {
+				sound(uid->key, Sounds::Event::kPlace);
+			}
 		} else if (verb == "settle" && uid) {
 			g_pack.Settle(*uid);
 		} else if (verb == "settleall") {
@@ -901,6 +916,7 @@ namespace Ashan::Inv
 					const int n = v->UnitCount(uid->idx);
 					g_pack.Renumber(uid->key, uid->idx, v->Units());
 					SKSE::log::info("pack: drop {} x{}", v->name, n);
+					Sounds::Item(v->obj, Sounds::Event::kDrop);
 					Drop(*v, n);
 				}
 			}
@@ -930,6 +946,7 @@ namespace Ashan::Inv
 			if (s >= 0 && s < 9) {
 				const auto u = Grid::UnitId::Parse(a_p[2]);
 				g_belt[static_cast<size_t>(s)] = u ? u->key : a_p[2];
+				sound(u ? u->key : a_p[2], Sounds::Event::kBelt);
 				if (u) {
 					g_pack.Settle(*u);
 				}

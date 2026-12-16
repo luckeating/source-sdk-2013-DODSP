@@ -23,8 +23,13 @@ namespace Ashan::ItemRules
 		// "use" (consumed when used), "" (cannot be equipped or used).
 		std::string slot;
 		bool        twoHanded{ false };
+		// What a worn item is made of, for everything that cares (armour skills, item sounds): "cloth", "light",
+		// "chain" or "heavy"; "" for anything that is not armour. Skyrim has no chain type: an item is chain when it
+		// has the keyword AshanArmorChain, or its name says chain / mail / scale (light or heavy armour only).
+		std::string material;
 	};
 
 	void Load();  // kDataLoaded: reads the override file and the rendered-icon index
 	Rule Get(RE::TESBoundObject* a_obj);
+	std::string MaterialOf(RE::TESBoundObject* a_obj);  // the same fact on its own (no lock, no cache)
 }

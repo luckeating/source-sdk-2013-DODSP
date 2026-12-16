@@ -1,6 +1,7 @@
 #include "SelfTest.h"
 
 #include "Character.h"
+#include "Sounds.h"
 #include "Inventory.h"
 #include "Overlay.h"
 #include "UI.h"
@@ -125,6 +126,25 @@ namespace Ashan::SelfTest
 								   Add(kArrow, 30);
 								   Add(kHelmet, 1);
 								   Add(kPotion, 3);
+								   return 1;
+							   } });
+			g_steps.push_back({ "sounds: every file named loads, and every test item has a sound", [] {
+								   const auto bad = Sounds::Check();
+								   if (!bad.empty()) {
+									   g_note = "not playable: " + bad;
+									   return -1;
+								   }
+								   std::string list;
+								   for (const auto id : { kDagger, kSword, kGreatsword, kArrow, kHelmet, kPotion }) {
+									   auto* o = F(id);
+									   const auto file = Sounds::FileFor(o);
+									   list += std::format("{}{} -> {}", list.empty() ? "" : ", ", Sounds::KeyFor(o), file.empty() ? "(none)" : file);
+									   if (file.empty()) {
+										   g_note = list;
+										   return -1;
+									   }
+								   }
+								   g_note = list;
 								   return 1;
 							   } });
 			g_steps.push_back({ "fill: every unit has exactly one spot", [] {
