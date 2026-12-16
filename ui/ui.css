@@ -144,9 +144,11 @@ body.open.tabfull .vial, body.open.tabfull #belt, body.open.tabfull #panelBottom
 .sk:hover { background: rgba(76, 155, 220, .08); }
 .sk.sel { background: rgba(76, 155, 220, .10); outline: 1px solid rgba(76, 155, 220, .55); }
 .sk .ic { width: 24px; height: 24px; flex: none; }
-.sk .sock { width: 24px; height: 24px; flex: none; border-radius: 50%; box-sizing: border-box; border: 1px solid #3a3f44;
+.sock { flex: none; border-radius: 50%; box-sizing: border-box; border: 1px solid #3a3f44;
 	background: radial-gradient(circle at 40% 35%, #26292c, #0b0c0d 70%); display: flex; align-items: center; justify-content: center;
 	font-family: Cinzel, serif; font-weight: 700; font-size: 10px; color: #7d8389; }
+.sk .sock { width: 24px; height: 24px; }
+.st-head .sock { font-size: 16px; }
 .sk .nm { flex: 1; font-size: 15px; color: #dde1e4; white-space: nowrap; }
 .sk .pips { display: flex; gap: 6px; width: 54px; }
 .sk .pip { width: 9px; height: 9px; box-sizing: border-box; transform: rotate(45deg); border: 1px solid transparent; }

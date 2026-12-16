@@ -166,14 +166,15 @@
 		$('skOther').innerHTML = lists.other; $('skMagic').innerHTML = lists.magic;
 	}
 
-	// What a hall could do for this skill now: 'learn', 'rank' or ''.
+	// What this hall could do for the skill right now: 'learn', 'rank' or '' (only offers the player can take: a rank
+	// whose skill value is not there yet is not offered).
 	function hallOffer(i) {
 		var c = S.cst, sk = c.skills[i];
 		if (!c.hall || sk.c < 0) return '';
 		var t = c.hall.teach[i];
 		if (sk.v <= 0) return t >= 0 ? 'learn' : '';
 		var next = sk.r + 1;
-		return next <= 3 && next <= sk.c && t >= next ? 'rank' : '';
+		return next <= 3 && next <= sk.c && t >= next && sk.v >= S.cdefs.needs[next] ? 'rank' : '';
 	}
 
 	function skRow(i) {
@@ -199,13 +200,9 @@
 			S.cdefs.classes.forEach(function (cl) { if (cl.ceil[i] >= 0) who.push(cl.name); });
 			h += '<div class="st-act no">' + (who.length ? 'Taught to: ' + esc(who.join(', ')) : 'No class learns this yet') + '</div>';
 		} else {
-			var off = hallOffer(i), gold = S.cdefs.gold, needs = S.cdefs.needs;
+			var off = hallOffer(i), gold = S.cdefs.gold;
 			if (off === 'learn') h += '<div class="st-act">Right-click to learn it here · ' + fmt(gold[0]) + ' gold</div>';
-			else if (off === 'rank') {
-				var nr = sk.r + 1;
-				h += sk.v >= needs[nr] ? '<div class="st-act">Right-click to learn ' + RANKS[nr] + ' here · ' + fmt(gold[nr]) + ' gold</div>'
-					: '<div class="st-act no">Taught here: ' + RANKS[nr] + ' needs skill ' + needs[nr] + '</div>';
-			}
+			else if (off === 'rank') h += '<div class="st-act">Right-click to learn ' + RANKS[sk.r + 1] + ' here · ' + fmt(gold[sk.r + 1]) + ' gold</div>';
 		}
 		return h;
 	}
@@ -218,11 +215,10 @@
 		tip.classList.remove('hidden');
 		var row = document.querySelector('.sk[data-skill="' + S.skHover + '"]');
 		if (!row) { tip.classList.add('hidden'); return; }
-		var r = row.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, g = 10, m = 8;
+		// Beside the panel, over the game, level with the row: never over the sheet itself.
+		var r = row.getBoundingClientRect(), pr = $('panel').getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, g = 12, m = 8;
 		var tw = tip.offsetWidth, th = tip.offsetHeight, cy = r.top + r.height / 2;
-		var x = r.left - g - tw;
-		if (x < m) x = r.right + g;
-		clampTo(tip, x, cy - th / 2, W, H, m);
+		clampTo(tip, pr.left - g - tw, cy - th / 2, W, H, m);
 	}
 
 	// ---- character creation ----
