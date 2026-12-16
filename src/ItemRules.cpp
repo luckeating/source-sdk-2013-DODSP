@@ -70,7 +70,7 @@ namespace Ashan::ItemRules
 			{ "gem", "Gem", { 1, 1, 10 }, "cr_ruby" },
 			{ "ore", "Ore", { 1, 1, 10 }, "silver_bar" },
 			{ "ingot", "Ingot", { 1, 1, 10 }, "gold_bar" },
-			{ "hide", "Hide", { 2, 2, 5 }, "type_hide" },
+			{ "hide", "Hide", { 2, 2, 5 }, "big_purse" },
 			{ "lockpick", "Lockpick", { 1, 1, 25 }, "lockpick_01" },
 			{ "torch", "Torch", { 1, 2, 1 }, "candlestick_02" },
 			{ "key", "Key", { 1, 1, 1 }, "key_standard" },
@@ -372,7 +372,7 @@ namespace Ashan::ItemRules
 			std::string    line;
 			while (std::getline(f, line)) {
 				const auto eq = line.find('=');
-				if (eq != std::string::npos) {
+				if (eq != std::string::npos && !line.starts_with("#")) {
 					auto model = Lower(Trim(line.substr(0, eq)));
 					if (model.starts_with("meshes\\")) {
 						model = model.substr(7);

@@ -106,6 +106,7 @@ namespace Ashan::UL
 		void (*ulViewFireMouseEvent)(ULView, ULMouseEvent);
 		void (*ulViewFireScrollEvent)(ULView, ULScrollEvent);
 		void (*ulViewSetDOMReadyCallback)(ULView, ULDOMReadyCallback, void* user);
+		void (*ulViewSetWindowObjectReadyCallback)(ULView, ULDOMReadyCallback, void* user);  // same signature
 		void (*ulViewSetAddConsoleMessageCallback)(ULView, ULAddConsoleMessageCallback, void* user);
 		void (*ulViewSetFailLoadingCallback)(ULView, ULFailLoadingCallback, void* user);
 		ULMouseEvent (*ulCreateMouseEvent)(ULMouseEventType, int x, int y, ULMouseButton);

@@ -53,7 +53,7 @@ namespace Ashan::UI
 		{
 			const auto& u = Settings::GetUI();
 			Overlay::PostScript(std::format("window.AshanUI && AshanUI.config({{\"gridW\":{},\"gridH\":{},\"open\":{},\"version\":\"{}\"}});", u.gridWidth,
-				u.gridHeight, g_open.load() ? "true" : "false", std::format("{}", SKSE::GetPluginVersion())));
+				u.gridHeight, g_open.load() ? "true" : "false", std::format("{}", SKSE::GetPluginVersion())), "config");
 		}
 
 		void RunPageCommands()
@@ -283,7 +283,7 @@ namespace Ashan::UI
 			g_hovered.clear();
 			Inv::OnMenuClosed();
 		}
-		Overlay::PostScript(std::string("window.AshanUI && AshanUI.setOpen(") + (a_open ? "true" : "false") + ");");
+		Overlay::PostScript(std::string("window.AshanUI && AshanUI.setOpen(") + (a_open ? "true" : "false") + ");", "open");
 		SKSE::log::info("ui: inventory {}", a_open ? "opened" : "closed");
 	}
 }

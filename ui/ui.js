@@ -27,7 +27,7 @@
 		if (!box.children.length) {
 			for (var i = 0; i < 9; i++) {
 				var s = el('div', 'bslot', box); s.style.left = (BELT_X0 + i * BELT_DX) + 'px'; s.dataset.belt = i;
-				el('img', '', s); var n = el('span', 'n', s); n.textContent = (i + 1); el('span', 'c', s);
+				el('img', '', s); el('span', 'c', s);  // the belt art carries the 1-9 numbers
 			}
 		}
 		for (var j = 0; j < 9; j++) {

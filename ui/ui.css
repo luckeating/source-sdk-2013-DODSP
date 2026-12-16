@@ -49,8 +49,7 @@ body.open #overPlate { display: none; }
 #belt > img { position: absolute; left: 0; top: 0; width: 480px; height: 86px; }
 .bslot { position: absolute; top: 22px; width: 44px; height: 42px; }
 .bslot img { position: absolute; left: 1px; top: 2px; width: 42px; height: 38px; object-fit: contain; }
-.bslot .n { position: absolute; left: 1px; top: -3px; font-family: Cinzel, serif; font-size: 11px; color: #a39f95; text-shadow: 0 0 3px #000; }
-.bslot .c { position: absolute; right: 1px; bottom: -2px; font-size: 12px; color: #e6e2d6; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.bslot .c { position: absolute; right: 1px; top: -2px; font-size: 12px; color: #e6e2d6; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 .bslot.empty img { opacity: .3; filter: grayscale(1); }
 .bslot.worn::after { content: ""; position: absolute; inset: 0; outline: 1px solid #e9d38c; }
 body.open .bslot:hover { background: rgba(233, 211, 140, .12); }
@@ -83,8 +82,11 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 #stats { width: 252px; display: flex; flex-direction: column; }
 #statsRow { position: relative; width: 252px; height: 80px; }
 #statsRow img { position: absolute; left: 0; top: 0; width: 252px; height: 80px; }
-#statVals { position: absolute; left: 14px; right: 14px; top: 14px; height: 30px; display: flex; text-align: center; font-family: Cinzel, serif; font-size: 16px; align-items: center; }
-#statVals span { flex: 1; }
+#statsTop { position: relative; width: 252px; height: 98px; }
+#statsTop img { position: absolute; left: 0; top: 0; width: 252px; height: 98px; }
+/* The four value boxes of DM's equipment panel sit over the four icons of the panel below. */
+#statVals { position: absolute; left: 23px; right: 23px; top: 8px; height: 50px; display: flex; gap: 3px; text-align: center; font-family: Cinzel, serif; font-size: 18px; align-items: center; }
+#statVals span { flex: 1; text-shadow: 0 0 4px #000; }
 #other { margin-top: 6px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; }
 #otherList { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }
 #otherList .mini { width: 36px; height: 32px; }

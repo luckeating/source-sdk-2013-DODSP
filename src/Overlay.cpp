@@ -159,6 +159,7 @@ namespace Ashan::Overlay
 			UL_GET(ulViewFireMouseEvent);
 			UL_GET(ulViewFireScrollEvent);
 			UL_GET(ulViewSetDOMReadyCallback);
+			UL_GET(ulViewSetWindowObjectReadyCallback);
 			UL_GET(ulViewSetAddConsoleMessageCallback);
 			UL_GET(ulViewSetFailLoadingCallback);
 			UL_GET(ulCreateMouseEvent);
@@ -226,7 +227,9 @@ namespace Ashan::Overlay
 			return ul.JSValueMakeUndefined(a_ctx);
 		}
 
-		void OnDOMReady(void*, UL::ULView a_view, unsigned long long, bool a_main, UL::ULString a_url)
+		// The page's window object exists but none of its scripts have run: give it ashanSend now, so the page can
+		// talk to the game from its first line.
+		void OnWindowObject(void*, UL::ULView a_view, unsigned long long, bool a_main, UL::ULString)
 		{
 			if (!a_main) {
 				return;
@@ -237,10 +240,17 @@ namespace Ashan::Overlay
 			ul.JSObjectSetProperty(ctx, ul.JSContextGetGlobalObject(ctx), name, reinterpret_cast<UL::JSValueRef>(fn), 0, nullptr);
 			ul.JSStringRelease(name);
 			ul.ulViewUnlockJSContext(a_view);
+		}
+
+		void OnDOMReady(void*, UL::ULView, unsigned long long, bool a_main, UL::ULString a_url)
+		{
+			if (!a_main) {
+				return;
+			}
 			SKSE::log::info("ui: page ready ({})", ToStd(a_url));
 			g_ready = true;
 			SetProblem("");
-			// The page asks for its first state with "ready"; queued scripts from before DOMReady are dropped.
+			// Scripts queued before the page existed are dropped; the page asks for its state with "ready".
 			std::scoped_lock l(g_lock);
 			g_scripts.clear();
 		}
@@ -303,6 +313,7 @@ namespace Ashan::Overlay
 				SetProblem("UI off: Ultralight view could not be created");
 				return false;
 			}
+			ul.ulViewSetWindowObjectReadyCallback(g_view, OnWindowObject, nullptr);
 			ul.ulViewSetDOMReadyCallback(g_view, OnDOMReady, nullptr);
 			ul.ulViewSetAddConsoleMessageCallback(g_view, OnConsole, nullptr);
 			ul.ulViewSetFailLoadingCallback(g_view, OnFail, nullptr);
