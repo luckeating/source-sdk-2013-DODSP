@@ -9,12 +9,14 @@
 #include <Windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <objbase.h>
 
 #include <atomic>
 #include <deque>
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <thread>
 
 #pragma comment(lib, "d3dcompiler.lib")
 
@@ -525,14 +527,23 @@ float4 ps_main(VSOut i) : SV_Target { return uiTex.Sample(uiSamp, i.uv); }
 			return g_rtv != nullptr;
 		}
 
-		void Upload()
+		// ---- the hand-over between the two threads -------------------------------------------------------------------
+		// The UI thread copies each changed rectangle of Ultralight's bitmap into g_frame and widens g_dirty; the
+		// render thread uploads g_dirty from g_frame. Neither ever touches the other's API.
+		std::mutex                g_pixLock;
+		std::vector<std::uint8_t> g_frame;  // BGRA, g_viewW * 4 bytes a row
+		UL::ULIntRect             g_dirty{ 0, 0, 0, 0 };
+
+		// UI thread.
+		void CopyDirtyOut()
 		{
 			auto surf = ul.ulViewGetSurface(g_view);
 			if (!surf) {
 				return;
 			}
-			auto r = ul.ulSurfaceGetDirtyBounds(surf);
-			const int w = static_cast<int>(ul.ulSurfaceGetWidth(surf)), h = static_cast<int>(ul.ulSurfaceGetHeight(surf));
+			auto      r = ul.ulSurfaceGetDirtyBounds(surf);
+			const int w = (std::min)(static_cast<int>(ul.ulSurfaceGetWidth(surf)), g_viewW.load());
+			const int h = (std::min)(static_cast<int>(ul.ulSurfaceGetHeight(surf)), g_viewH.load());
 			r.left = (std::clamp)(r.left, 0, w);
 			r.right = (std::clamp)(r.right, 0, w);
 			r.top = (std::clamp)(r.top, 0, h);
@@ -543,11 +554,38 @@ float4 ps_main(VSOut i) : SV_Target { return uiTex.Sample(uiSamp, i.uv); }
 			const auto rowBytes = ul.ulSurfaceGetRowBytes(surf);
 			auto*      px = static_cast<const std::uint8_t*>(ul.ulSurfaceLockPixels(surf));
 			if (px) {
-				D3D11_BOX box{ static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0, static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1 };
-				g_ctx->UpdateSubresource(g_tex, 0, &box, px + static_cast<size_t>(r.top) * rowBytes + static_cast<size_t>(r.left) * 4, rowBytes, 0);
+				std::scoped_lock l(g_pixLock);
+				const size_t     dstRow = static_cast<size_t>(g_viewW.load()) * 4;
+				const size_t     bytes = static_cast<size_t>(r.right - r.left) * 4;
+				for (int y = r.top; y < r.bottom; ++y) {
+					std::memcpy(g_frame.data() + y * dstRow + static_cast<size_t>(r.left) * 4, px + static_cast<size_t>(y) * rowBytes + static_cast<size_t>(r.left) * 4,
+						bytes);
+				}
+				if (g_dirty.right <= g_dirty.left) {
+					g_dirty = r;
+				} else {
+					g_dirty.left = (std::min)(g_dirty.left, r.left);
+					g_dirty.top = (std::min)(g_dirty.top, r.top);
+					g_dirty.right = (std::max)(g_dirty.right, r.right);
+					g_dirty.bottom = (std::max)(g_dirty.bottom, r.bottom);
+				}
 			}
 			ul.ulSurfaceUnlockPixels(surf);
 			ul.ulSurfaceClearDirtyBounds(surf);
+		}
+
+		// Render thread.
+		void Upload()
+		{
+			std::scoped_lock l(g_pixLock);
+			const auto       r = g_dirty;
+			if (r.right <= r.left || r.bottom <= r.top || g_frame.empty()) {
+				return;
+			}
+			const UINT rowBytes = static_cast<UINT>(g_viewW.load()) * 4;
+			D3D11_BOX  box{ static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0, static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1 };
+			g_ctx->UpdateSubresource(g_tex, 0, &box, g_frame.data() + static_cast<size_t>(r.top) * rowBytes + static_cast<size_t>(r.left) * 4, rowBytes, 0);
+			g_dirty = { 0, 0, 0, 0 };
 		}
 
 		void Draw()
@@ -579,31 +617,15 @@ float4 ps_main(VSOut i) : SV_Target { return uiTex.Sample(uiSamp, i.uv); }
 			b.Restore(g_ctx);
 		}
 
-		void FrameUI()
+		// ---- the UI thread -------------------------------------------------------------------------------------------
+		// Ultralight (WebKit underneath) must be driven from the one thread that created it. Skyrim renders on more than
+		// one thread over a session (a loader thread during the splash screen, the main thread later), so Ultralight
+		// gets a thread of its own and the frame hook only uploads finished pixels. (0.3.0 ran Ultralight inside the
+		// frame hook and crashed when the game's rendering moved threads.)
+		std::atomic<bool> g_threadStarted{ false };
+
+		void PumpOnce()
 		{
-			if (g_d3dFailed || !g_device) {
-				return;
-			}
-			if (!g_ulTried) {
-				g_ulTried = true;
-				DXGI_SWAP_CHAIN_DESC sd{};
-				if (!g_swap || FAILED(g_swap->GetDesc(&sd)) || sd.BufferDesc.Width == 0) {
-					SetProblem("UI off: no swap chain");
-					g_d3dFailed = true;
-					return;
-				}
-				const int w = static_cast<int>(sd.BufferDesc.Width), h = static_cast<int>(sd.BufferDesc.Height);
-				g_viewW = w;
-				g_viewH = h;
-				if (!CreateD3DObjects(w, h) || !StartUltralight(w, h)) {
-					g_d3dFailed = true;
-					return;
-				}
-			}
-			if (!g_view) {
-				return;
-			}
-			// page <- game
 			std::vector<std::string> scripts;
 			std::deque<MouseEv>      mouse;
 			{
@@ -634,18 +656,69 @@ float4 ps_main(VSOut i) : SV_Target { return uiTex.Sample(uiSamp, i.uv); }
 				ul.ulDestroyMouseEvent(e);
 			}
 			for (const auto& js : scripts) {
-				ULStr         s(js);
-				UL::ULString  exc = nullptr;
-				UL::ULString  res = ul.ulViewEvaluateScript(g_view, s.s, &exc);
+				ULStr        s(js);
+				UL::ULString exc = nullptr;
+				ul.ulViewEvaluateScript(g_view, s.s, &exc);
 				if (exc) {
 					if (const auto e = ToStd(exc); !e.empty()) {
 						SKSE::log::info("ui js ERROR in pushed script: {} | {}", e, js.substr(0, 160));
 					}
 				}
-				(void)res;
 			}
 			ul.ulUpdate(g_renderer);
 			ul.ulRender(g_renderer);
+			CopyDirtyOut();
+		}
+
+		void UiThread(int a_w, int a_h)
+		{
+			SKSE::log::info("ui: Ultralight thread {} started", GetCurrentThreadId());
+			CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // a plain worker thread: give COM users (fonts) an apartment
+			if (!StartUltralight(a_w, a_h)) {
+				return;
+			}
+			using namespace std::chrono;
+			auto next = steady_clock::now();
+			while (true) {
+				PumpOnce();
+				// ~60 updates a second (the free licence's cap anyway); input and pushes wait at most one tick.
+				next += microseconds(16667);
+				const auto now = steady_clock::now();
+				if (next < now) {
+					next = now;
+				}
+				std::this_thread::sleep_until(next);
+			}
+		}
+
+		// Render thread (whichever thread the game renders on this frame).
+		void FrameUI()
+		{
+			if (g_d3dFailed || !g_device) {
+				return;
+			}
+			if (!g_ulTried) {
+				g_ulTried = true;
+				DXGI_SWAP_CHAIN_DESC sd{};
+				if (!g_swap || FAILED(g_swap->GetDesc(&sd)) || sd.BufferDesc.Width == 0) {
+					SetProblem("UI off: no swap chain");
+					g_d3dFailed = true;
+					return;
+				}
+				const int w = static_cast<int>(sd.BufferDesc.Width), h = static_cast<int>(sd.BufferDesc.Height);
+				g_viewW = w;
+				g_viewH = h;
+				{
+					std::scoped_lock l(g_pixLock);
+					g_frame.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0);
+				}
+				if (!CreateD3DObjects(w, h)) {
+					g_d3dFailed = true;
+					return;
+				}
+				std::thread(UiThread, w, h).detach();
+				g_threadStarted = true;
+			}
 			Upload();
 			if (g_visible && g_ready) {
 				Draw();

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(AshanCore VERSION 0.3.0 LANGUAGES CXX)
+project(AshanCore VERSION 0.3.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,4 +22,4 @@ target_precompile_headers(${PROJECT_NAME} PRIVATE src/pch.h)
 target_compile_options(${PROJECT_NAME} PRIVATE /utf-8 /Zi)
 target_link_options(${PROJECT_NAME} PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
 # The UI: D3D11 shader compiler for the overlay's two tiny shaders. Ultralight itself is loaded at run time.
-target_link_libraries(${PROJECT_NAME} PRIVATE d3dcompiler dbghelp)
+target_link_libraries(${PROJECT_NAME} PRIVATE d3dcompiler dbghelp ole32)

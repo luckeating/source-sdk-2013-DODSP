@@ -63,7 +63,8 @@ namespace Ashan::CrashLog
 			const auto code = a_ep->ExceptionRecord->ExceptionCode;
 			const bool fatal = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
 			                   code == EXCEPTION_PRIV_INSTRUCTION || code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW ||
-			                   code == EXCEPTION_ARRAY_BOUNDS_EXCEEDED;
+			                   code == EXCEPTION_ARRAY_BOUNDS_EXCEEDED || code == EXCEPTION_BREAKPOINT ||  // WebKit's CRASH() and asserts
+			                   code == EXCEPTION_NONCONTINUABLE_EXCEPTION || code == 0xC0000374;          // heap corruption
 			if (!fatal || g_reports.fetch_add(1) >= 8) {
 				return EXCEPTION_CONTINUE_SEARCH;
 			}
@@ -72,6 +73,9 @@ namespace Ashan::CrashLog
 			if (code == EXCEPTION_ACCESS_VIOLATION && a_ep->ExceptionRecord->NumberParameters >= 2) {
 				SKSE::log::critical("  {} address {:016X}", a_ep->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading",
 					a_ep->ExceptionRecord->ExceptionInformation[1]);
+			}
+			if (auto log = spdlog::default_logger()) {
+				log->flush();  // the first line reaches the disk even if walking the stack goes wrong
 			}
 			// Stack: walk a copy of the faulting context.
 			CONTEXT      ctx = *a_ep->ContextRecord;
