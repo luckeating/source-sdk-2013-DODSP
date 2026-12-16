@@ -11,6 +11,7 @@
 #include "Autopilot.h"
 #include "CrouchCam.h"
 #include "FallDamage.h"
+#include "CrashLog.h"
 #include "Hull.h"
 #include "Inventory.h"
 #include "MovementProbe.h"
@@ -23,6 +24,9 @@ namespace
 {
 	void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
 	{
+		if (a_msg && (a_msg->type == SKSE::MessagingInterface::kPostLoadGame || a_msg->type == SKSE::MessagingInterface::kNewGame)) {
+			Ashan::UI::OnGameLoaded();
+		}
 		if (a_msg && a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
 			SKSE::log::info("Game data loaded.");
 			if (auto* console = RE::ConsoleLog::GetSingleton()) {
@@ -44,6 +48,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 256 });
 
 	SKSE::log::info("Skyrim runtime {}", REL::Module::get().version());
+	Ashan::CrashLog::Install();
 	Ashan::Settings::Load();
 	Ashan::SlideFix::Install();
 	Ashan::FallDamage::Install();

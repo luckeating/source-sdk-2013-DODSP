@@ -833,6 +833,10 @@ namespace Ashan::Inv
 
 	void Tick()
 	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->Is3DLoaded()) {
+			return;  // loading: the inventory is read once the player is in the world
+		}
 		std::scoped_lock l(g_lock);
 		const auto       now = Clock::now();
 		const bool       open = UI::InventoryOpen();

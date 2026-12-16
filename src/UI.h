@@ -15,6 +15,7 @@ namespace Ashan::UI
 {
 	void Install();       // at plugin load (hooks)
 	void OnDataLoaded();  // kDataLoaded (sinks, settings that need forms)
+	void OnGameLoaded();  // kPostLoadGame / kNewGame: a save is in play (nothing touches the player before this)
 
 	bool InventoryOpen();
 	void SetInventoryOpen(bool a_open);

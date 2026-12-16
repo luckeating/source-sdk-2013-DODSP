@@ -13,6 +13,7 @@ namespace Ashan::UI
 	namespace
 	{
 		std::atomic<bool> g_open{ false };
+		std::atomic<bool> g_gameLoaded{ false };  // a save is loaded (main menu: nothing reads the player)
 		float             g_cx = 0, g_cy = 0;  // cursor, view pixels
 		std::string       g_hovered;           // unit under the cursor (the page reports it)
 		bool              g_gameHeld[3]{};     // mouse buttons the game saw go down (it must also see them go up)
@@ -23,7 +24,7 @@ namespace Ashan::UI
 		{
 			auto* ui = RE::UI::GetSingleton();
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!ui || !player || !player->Is3DLoaded() || ui->GameIsPaused()) {
+			if (!g_gameLoaded || !ui || !player || !player->Is3DLoaded() || ui->GameIsPaused()) {
 				return false;
 			}
 			for (const auto& m : ui->menuStack) {
@@ -117,6 +118,14 @@ namespace Ashan::UI
 				}
 			}
 			RunPageCommands();
+			if (!g_gameLoaded) {
+				return;  // main menu / loading: the player and the HUD movie are not ours to touch yet
+			}
+			static bool first = true;
+			if (first) {
+				first = false;
+				SKSE::log::info("ui: first in-game tick");
+			}
 			Inv::Tick();
 			Hud::Tick(ctx);
 			SelfTest::Tick();
@@ -139,8 +148,8 @@ namespace Ashan::UI
 		// Returns true when the event is kept for the game.
 		bool Filter(RE::InputEvent* a_e)
 		{
-			if (!Overlay::Ready()) {
-				return true;  // no UI: the vanilla game, untouched
+			if (!Overlay::Ready() || (!g_open && !GameplayContext())) {
+				return true;  // no UI, or not playing (menus, main menu, loading): the vanilla game, untouched
 			}
 			auto* ue = RE::UserEvents::GetSingleton();
 			const auto type = a_e->GetEventType();
@@ -279,6 +288,13 @@ namespace Ashan::UI
 			return;
 		}
 		Inv::OnDataLoaded();
+	}
+
+	void OnGameLoaded()
+	{
+		if (!g_gameLoaded.exchange(true)) {
+			SKSE::log::info("ui: a game is loaded - the pack and HUD start");
+		}
 	}
 
 	bool InventoryOpen() { return g_open.load(); }
