@@ -31,7 +31,7 @@ body.open #reticle { display: none; }
 #prompt .verb { color: #a39f95; }
 #enemy { position: absolute; left: 50%; top: 34px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
 #enemy .name { font-family: Cinzel, serif; font-size: 17px; text-shadow: 0 0 6px #000; }
-#enemy .bar { position: relative; width: 360px; height: 24px; background: url(../art/enemy_bar_empty.png) center / 100% 100%; }
+#enemy .bar { position: relative; width: 360px; height: 24px; background: url(../art/enemy_bar_empty.png) 0 0 / 100% 100% no-repeat; }
 #enemy .fill { position: absolute; left: 0; top: 0; bottom: 0; background: url(../art/enemy_bar.png) left center / 360px 24px no-repeat; }
 #overPlate { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-family: Cinzel, serif; font-size: 15px;
 	color: #e98c7a; text-shadow: 0 0 6px #000; letter-spacing: 1px; }
@@ -44,9 +44,9 @@ body.open #overPlate { display: none; }
 .vbox { position: absolute; left: 0; top: 0; width: 128px; height: 425px; transform: scale(.703125); transform-origin: 0 0; }
 .vbox .frame { position: absolute; left: 0; top: 0; width: 128px; height: 425px; }
 .vbox .fill { position: absolute; background-repeat: no-repeat; background-position: left bottom; }
-.vbox .life { left: 7px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/life_base.png); }
-.vbox .adrenaline { left: 50px; bottom: 110px; width: 21px; height: 251px; background-image: url(../art/adrenaline_base.png); }
-.vbox .mana { left: 76px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/mana_base.png); }
+.vbox .life { left: 7px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/life_base.png); background-repeat: no-repeat; }
+.vbox .adrenaline { left: 50px; bottom: 110px; width: 21px; height: 251px; background-image: url(../art/adrenaline_base.png); background-repeat: no-repeat; }
+.vbox .mana { left: 76px; bottom: 111px; width: 44px; height: 314px; background-image: url(../art/mana_base.png); background-repeat: no-repeat; }
 .vicon { position: absolute; top: 237px; width: 64px; height: 58px; object-fit: contain; }
 #weaponIcon { left: 4px; }
 #spellIcon { left: 13px; }
@@ -79,7 +79,7 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 .eqcol { display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .eqwrap { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .eqwrap span { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #a39f95; }
-.slot { position: relative; box-sizing: border-box; padding: 4px; background: #060606 url(../art/cell.png) center / 100% 100%;
+.slot { position: relative; box-sizing: border-box; padding: 4px; background: #060606 url(../art/cell.png) 0 0 / 100% 100% no-repeat;
 	border: 1px solid #3e3e3e; box-shadow: inset 0 0 10px #000; }
 .slot img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .slot .ghostimg { opacity: .18; }
@@ -123,7 +123,7 @@ body.open #belt { left: calc(100% - 446px); bottom: 50px; }
 #ghost.bad { background: rgba(184, 67, 61, .25); outline: 1px solid #b8433d; }
 #overflow { margin: 0 10px; padding: 6px 8px; border: 1px solid #6b3a2e; background: rgba(40, 12, 8, .45); font-size: 13px; color: #e98c7a; }
 #overflowList { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
-.mini { position: relative; width: 40px; height: 36px; box-sizing: border-box; padding: 2px; background: #060606 url(../art/cell.png) center / 100% 100%; border: 1px solid #3e3e3e; }
+.mini { position: relative; width: 40px; height: 36px; box-sizing: border-box; padding: 2px; background: #060606 url(../art/cell.png) 0 0 / 100% 100% no-repeat; border: 1px solid #3e3e3e; }
 .mini img { width: 100%; height: 100%; object-fit: contain; }
 #panelBottom { flex: 1; }
 
