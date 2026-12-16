@@ -44,6 +44,7 @@ namespace Ashan::Overlay
 		std::deque<MouseEv> g_mouse;
 
 		std::atomic<bool> g_visible{ false };
+		std::atomic<bool> g_mouseDivide{ true };  // mouse in CSS pixels (calibrated against the page at load)
 		std::atomic<bool> g_ready{ false };
 		std::atomic<int>  g_viewW{ 0 }, g_viewH{ 0 };
 		std::string       g_problem = "not started";  // g_lock
@@ -626,7 +627,9 @@ float4 ps_main(VSOut i) : SV_Target { return uiTex.Sample(uiSamp, i.uv); }
 				}
 				const auto btn = m.kind == 0 ? UL::kMouseButton_None : m.button == 1 ? UL::kMouseButton_Right : m.button == 2 ? UL::kMouseButton_Middle : UL::kMouseButton_Left;
 				const auto type = m.kind == 0 ? UL::kMouseEventType_MouseMoved : m.kind == 1 ? UL::kMouseEventType_MouseDown : UL::kMouseEventType_MouseUp;
-				auto e = ul.ulCreateMouseEvent(type, m.x, m.y, btn);
+				// Views take mouse positions in CSS (device-independent) pixels, as AppCore's own windows send them.
+				const double sc = g_mouseDivide ? (std::max)(0.5, g_viewH.load() / 900.0) : 1.0;
+				auto e = ul.ulCreateMouseEvent(type, static_cast<int>(m.x / sc), static_cast<int>(m.y / sc), btn);
 				ul.ulViewFireMouseEvent(g_view, e);
 				ul.ulDestroyMouseEvent(e);
 			}
@@ -701,6 +704,8 @@ float4 ps_main(VSOut i) : SV_Target { return uiTex.Sample(uiSamp, i.uv); }
 		return g_problem;
 	}
 	void SetVisible(bool a_v) { g_visible = a_v; }
+	void SetMouseInCssPixels(bool a_css) { g_mouseDivide = a_css; }
+	bool MouseInCssPixels() { return g_mouseDivide.load(); }
 	int  ViewWidth() { return g_viewW.load(); }
 	int  ViewHeight() { return g_viewH.load(); }
 

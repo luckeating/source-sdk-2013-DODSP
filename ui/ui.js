@@ -289,6 +289,7 @@
 		},
 		inv: function (st) { renderInv(st); },
 		hud: function (h) { renderHud(h); },
+		calib: function () { send('calib|' + S.mx + '|' + window.innerWidth); },
 		// UI autopilot: count what is drawn and tell the game ("test|page|<items>|<held>|").
 		selfCheck: function () {
 			var n = document.querySelectorAll('#grid .item').length;

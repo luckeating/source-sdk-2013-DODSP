@@ -66,6 +66,25 @@ namespace Ashan::UI
 					PushConfig();
 					Hud::ForcePush();
 					Inv::RequestPush();
+					// Mouse check: put the pointer at the middle of the screen and ask the page where it landed.
+					Overlay::MouseMove(Overlay::ViewWidth() / 2, Overlay::ViewHeight() / 2);
+					Overlay::PostScript("window.AshanUI && AshanUI.calib();", "calib");
+				} else if (verb == "calib" && p.size() > 2) {
+					// calib|clientX|innerWidth: 0.5 = right. Otherwise the view wants screen pixels, not CSS pixels.
+					try {
+						const double f = std::stod(p[1]) / (std::max)(1.0, std::stod(p[2]));
+						const bool   css = Overlay::MouseInCssPixels();
+						static int tries = 0;  // one switch at most (a page that can't be calibrated stays as is)
+						if (std::abs(f - 0.5) > 0.04 && tries++ == 0) {
+							Overlay::SetMouseInCssPixels(!css);
+							SKSE::log::info("ui: mouse check {:.3f} of the width (want 0.5) - switching to {} pixels", f, css ? "screen" : "CSS");
+							Overlay::MouseMove(Overlay::ViewWidth() / 2, Overlay::ViewHeight() / 2);
+							Overlay::PostScript("window.AshanUI && AshanUI.calib();", "calib");
+						} else {
+							SKSE::log::info("ui: mouse check ok ({:.3f}, {} pixels)", f, css ? "CSS" : "screen");
+						}
+					} catch (...) {
+					}
 				} else if (verb == "close") {
 					SetInventoryOpen(false);
 				} else if (verb == "hover") {

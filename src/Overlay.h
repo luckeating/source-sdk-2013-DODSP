@@ -28,6 +28,9 @@ namespace Ashan::Overlay
 	void MouseMove(int a_x, int a_y);
 	void MouseButton(int a_x, int a_y, int a_button, bool a_down);  // 0 left, 1 right, 2 middle
 	void MouseWheel(int a_dy);
+	// Whether views take mouse positions in CSS pixels (screen / scale) or screen pixels. Set by the load-time check.
+	void SetMouseInCssPixels(bool a_css);
+	bool MouseInCssPixels();
 
 	// Commands the page sent since the last call (main thread drains these).
 	std::vector<std::string> TakeCommands();
