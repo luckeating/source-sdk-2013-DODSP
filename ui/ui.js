@@ -344,7 +344,7 @@
 		selfCheck: function () {
 			var n = document.querySelectorAll('#grid .item').length;
 			var h = heldItem() ? 1 : 0;
-			send('test|page|' + n + '|' + h + '|');
+			send('test|page|' + n + '|' + h + '|' + (S.inv && S.inv.seq != null ? S.inv.seq : '') + '|');
 		}
 	};
 	renderBelt(null);

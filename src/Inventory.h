@@ -30,6 +30,7 @@ namespace Ashan::Inv
 
 	bool Overfull();       // I3
 	void RequestPush();    // send the inventory state to the page on the next tick
+	uint32_t PushSeq();     // number of the last state sent to the page (the page reports which one it drew)
 
 	// JSON pieces the HUD shares.
 	std::string BeltJson();

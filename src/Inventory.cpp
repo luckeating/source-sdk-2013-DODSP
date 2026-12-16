@@ -2,6 +2,8 @@
 
 #include "Grid.h"
 #include "ItemRules.h"
+
+#include <atomic>
 #include "Json.h"
 #include "Overlay.h"
 #include "Settings.h"
@@ -204,6 +206,7 @@ namespace Ashan::Inv
 		std::vector<Grid::Need> g_needs;
 		bool                 g_dirty = true;
 		bool                 g_pushWanted = true;
+		std::atomic<uint32_t> g_pushSeq{ 0 };  // numbers every state sent to the page; the page echoes it back
 		bool                 g_overfull = false;
 		Clock::time_point    g_lastRefresh{};
 		std::set<std::string> g_watchdogSeen;
@@ -414,7 +417,7 @@ namespace Ashan::Inv
 			Json::Obj  eq;
 			std::set<std::string> usedSlots;
 			bool       twoHanded = false;
-			root.n("w", g_pack.W()).n("h", g_pack.H()).n("gold", g_snap.gold).n("keys", g_snap.keys).b("over", g_pack.Overfull());
+			root.n("seq", static_cast<int>(g_pushSeq.load())).n("w", g_pack.W()).n("h", g_pack.H()).n("gold", g_snap.gold).n("keys", g_snap.keys).b("over", g_pack.Overfull());
 			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
 				const char* pn = player->GetDisplayFullName();
 				root.s("pname", pn ? pn : "").n("plevel", player->GetLevel());
@@ -462,6 +465,7 @@ namespace Ashan::Inv
 
 		void Push()
 		{
+			++g_pushSeq;
 			Overlay::PostScript("window.AshanUI && AshanUI.inv(" + StateJson() + ");", "inv");
 			g_pushWanted = false;
 		}
@@ -993,6 +997,8 @@ namespace Ashan::Inv
 	}
 
 	bool Overfull() { return g_overfull; }
+	uint32_t PushSeq() { return g_pushSeq.load(); }
+
 	void RequestPush()
 	{
 		std::scoped_lock l(g_lock);

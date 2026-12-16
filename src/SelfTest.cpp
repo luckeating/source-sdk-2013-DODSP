@@ -5,8 +5,10 @@
 #include "UI.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <map>
+#include <vector>
 
 namespace Ashan::SelfTest
 {
@@ -134,21 +136,37 @@ namespace Ashan::SelfTest
 								   return ok ? 1 : -1;
 							   } });
 			g_steps.push_back({ "page draws what the grid holds", [] {
+								   // Only an answer about the state pushed after the fill counts: the page may still be
+								   // drawing an older one (uitest run 2: "15 vs 21", the pre-fill pack).
+								   static uint32_t target = 0;
 								   if (g_waitCount++ == 0) {
 									   g_pageReport.clear();
+									   target = Inv::PushSeq() + 1;
 									   Inv::RequestPush();
 									   return 0;
 								   }
-								   if (g_waitCount == 10) {
+								   if (g_waitCount % 10 == 0) {
 									   Overlay::PostScript("window.AshanUI && AshanUI.selfCheck();");
 								   }
-								   if (g_pageReport.empty()) {
+								   // "test|page|<items drawn>|<held drawn>|<state seq>|"
+								   std::vector<std::string> f;
+								   for (std::size_t a = 0, b; a <= g_pageReport.size(); a = b + 1) {
+									   b = g_pageReport.find('|', a);
+									   if (b == std::string::npos) b = g_pageReport.size();
+									   f.push_back(g_pageReport.substr(a, b - a));
+								   }
+								   if (f.size() < 5 || f[4].empty()) {
 									   return 0;
 								   }
-								   // "test|page|<items drawn>|<held drawn>"
+								   const auto drawn = std::strtoul(f[2].c_str(), nullptr, 10);
+								   const auto seq = std::strtoul(f[4].c_str(), nullptr, 10);
+								   if (seq < target) {
+									   g_pageReport.clear();
+									   return 0;
+								   }
 								   const auto s = Inv::GetStats();
-								   g_note = g_pageReport + std::format(" vs {} placed", s.placed);
-								   return g_pageReport.find(std::format("|{}|", s.placed)) != std::string::npos ? 1 : -1;
+								   g_note = std::format("page drew {} of state {}, grid holds {}", drawn, seq, s.placed);
+								   return drawn == static_cast<unsigned long>(s.placed) ? 1 : -1;
 							   },
 				6.0f });
 			g_steps.push_back({ "lift + place a dagger in the far corner", [] {
