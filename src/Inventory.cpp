@@ -316,7 +316,7 @@ namespace Ashan::Inv
 			auto arrivals = std::move(g_arrivals);
 			g_arrivals.clear();
 			auto* ui = RE::UI::GetSingleton();
-			if (!Settings::GetUI().gridCarryRule || !ui || !ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) || !g_pack.Overfull()) {
+			if (!Settings::GetUI().gridCarryRule || !Overlay::Ready() || !ui || !ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) || !g_pack.Overfull()) {
 				return;
 			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -604,12 +604,21 @@ namespace Ashan::Inv
 		// I3: the game's over-encumbered test (every caller - movement, fast travel, the HUD message - asks this).
 		bool IsOverEncumberedHook(const RE::Actor* a_actor)
 		{
-			return a_actor && a_actor == RE::PlayerCharacter::GetSingleton() && Overfull();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!a_actor || a_actor != player) {
+				return false;  // the original only ever answers for the player too
+			}
+			if (!Overlay::Ready()) {
+				// No UI (missing files): the player can't see the pack, so the vanilla weight rule applies.
+				auto* av = player->AsActorValueOwner();
+				return av && av->GetActorValue(RE::ActorValue::kInventoryWeight) > av->GetActorValue(RE::ActorValue::kCarryWeight);
+			}
+			return Overfull();
 		}
 
 		bool AllowPickupBase(RE::TESBoundObject* base, int count, const RE::ExtraDataList* a_extra)
 		{
-			if (!base || !Settings::GetUI().gridCarryRule || !Settings::GetUI().enable) {
+			if (!base || !Settings::GetUI().gridCarryRule || !Settings::GetUI().enable || !Overlay::Ready()) {
 				return true;
 			}
 			const auto rule = ItemRules::Get(base);
