@@ -192,11 +192,27 @@ namespace Ashan::SelfTest
 								   return s && *s == g_spot ? 1 : -1;
 							   } });
 			g_steps.push_back({ "equip the sword from the pack", [] {
-								   // Relative to what the player already carries: they may own more swords (uitest run 1).
-								   static int before = 0;
+								   // Starts from an empty right hand: equipping a sword over an identical one is a no-op
+								   // (uitest run 3: hand already held an Iron Sword, pack 2 -> 2). Finish() re-equips it.
+								   // Counted relative to what the player owns (uitest run 1).
+								   static int  before = 0;
+								   static bool sent = false;
+								   auto*       player = P();
 								   if (g_waitCount++ == 0) {
+									   sent = false;
+									   if (auto* f = player ? player->GetEquippedObject(false) : nullptr; f && f->As<RE::TESBoundObject>()) {
+										   RE::ActorEquipManager::GetSingleton()->UnequipObject(player, f->As<RE::TESBoundObject>());
+									   }
+									   return 0;
+								   }
+								   if (!sent) {
+									   if (player && player->GetEquippedObject(false)) {
+										   return 0;  // hand not empty yet
+									   }
+									   Inv::RefreshNow();
 									   before = Inv::PlacedOf(kSword);
 									   Inv::Command({ "equip", Inv::FirstUnitOf(kSword) });
+									   sent = true;
 									   return 0;
 								   }
 								   if (!RightIs(kSword)) {
