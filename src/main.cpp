@@ -1,4 +1,6 @@
-// AshanCore 0.2.0 - stage 2: the full Source / Dark Messiah movement set (ladders, ropes, mantle, swimming, crouch
+// AshanCore 0.3.0 - the UI rebuild: our own inventory (Diablo 2 grid, live, Dark Messiah art) and HUD, drawn by
+// Ultralight (Overlay, UI, Inventory, Hud, ItemRules, SelfTest).
+// 0.2.0 - stage 2: the full Source / Dark Messiah movement set (ladders, ropes, mantle, swimming, crouch
 // slide, duck-jump, bunny-hop cap, view effects) plus the in-game autopilot test suite. Stage 1e: Source/Dark Messiah movement for the player: slope limit + slides, air control, jump, gravity,
 // ground friction/acceleration and DM speeds (SlideFix = state-handler hooks), fall damage (FallDamage), flat-bottom
 // hull and crouch hull (Hull), crouch camera (CrouchCam), and the movement probe (MovementProbe).
@@ -10,10 +12,12 @@
 #include "CrouchCam.h"
 #include "FallDamage.h"
 #include "Hull.h"
+#include "Inventory.h"
 #include "MovementProbe.h"
 #include "Moves.h"
 #include "Settings.h"
 #include "SlideFix.h"
+#include "UI.h"
 
 namespace
 {
@@ -28,14 +32,16 @@ namespace
 			Ashan::MovementProbe::Start();
 			Ashan::SlideFix::InstallInputWatch();
 			Ashan::Autopilot::Install();
+			Ashan::UI::OnDataLoaded();
 		}
 	}
 }
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// Trampoline: four 5-byte call patches (fall damage x2, hull x2), 14 bytes each.
-	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 128 });
+	// Trampoline: 5-byte call/branch patches, 14 bytes each (fall damage x2, hull x2, slide fix x3, UI: D3D init,
+	// frame end, input dispatch, IsOverEncumbered) - 11 x 14 = 154; room to spare.
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 256 });
 
 	SKSE::log::info("Skyrim runtime {}", REL::Module::get().version());
 	Ashan::Settings::Load();
@@ -44,6 +50,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	Ashan::Hull::Install();
 	Ashan::CrouchCam::Install();
 	Ashan::Moves::Install();
+	Ashan::UI::Install();
+	Ashan::Inv::Install();
 
 	if (auto* messaging = SKSE::GetMessagingInterface()) {
 		messaging->RegisterListener(OnSKSEMessage);

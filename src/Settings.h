@@ -123,6 +123,31 @@ namespace Ashan::Settings
 		std::uint32_t autopilotKey{ 0xCF };
 	};
 
+	// [UI] - the inventory and HUD rebuild (0.3.0).
+	struct UI
+	{
+		// The whole UI (HUD, inventory, grid carry rule). 0 = vanilla menus and HUD.
+		bool enable{ true };
+		// Pack grid size in cells (Diablo 2 is 10 x 4; Dark Messiah-sized pack 13 x 7).
+		int gridWidth{ 13 };
+		int gridHeight{ 7 };
+		// The pack's grid is the carry limit: weight no longer matters; anything without a spot makes you
+		// over-encumbered, and loot that does not fit is refused. 0 = vanilla weight rules.
+		bool gridCarryRule{ true };
+		// Keys take no room (like gold). 1 = keys are 1x1 items in the pack.
+		bool keysTakeSpace{ false };
+		// S.T.A.L.K.E.R. style: stand still while the inventory is open. 0 = keep walking (Diablo 2).
+		bool standStillInInventory{ false };
+		// Cursor speed: view pixels per mouse count.
+		float cursorSpeed{ 1.0f };
+		// Hide the vanilla health/magicka/stamina bars, compass, crosshair and activate prompt (ours replace them).
+		bool hideVanillaHud{ true };
+		// UI autopilot (movement lab only): fills the pack with test items, moves/equips/drops them through the same
+		// commands the page uses, checks nothing is lost or duplicated, then removes its test items. 0xD2 = Insert.
+		std::uint32_t selfTestKey{ 0xD2 };
+	};
+
 	void Load();
 	const Movement& GetMovement();
+	const UI&       GetUI();
 }

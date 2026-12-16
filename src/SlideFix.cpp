@@ -408,6 +408,11 @@ namespace Ashan::SlideFix
 			} else if (st && st->IsRunning()) {
 				speed = s.speedRun, a_mode = 2;
 			}
+			// Over-encumbered (0.3.0: a full pack - Inventory I3) walks, as vanilla does with too much weight.
+			if (a_player->IsOverEncumbered() && a_mode != 1) {
+				speed = (std::min)(speed, s.speedWalk);
+				a_mode = 3;
+			}
 			float mult = 1.0f;
 			if (auto* av = a_player->AsActorValueOwner()) {
 				mult = (std::clamp)(av->GetActorValue(RE::ActorValue::kSpeedMult) / 100.0f, 0.1f, 3.0f);

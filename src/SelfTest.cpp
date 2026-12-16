@@ -1,0 +1,363 @@
+#include "SelfTest.h"
+
+#include "Inventory.h"
+#include "Overlay.h"
+#include "UI.h"
+
+#include <chrono>
+#include <functional>
+#include <map>
+
+namespace Ashan::SelfTest
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+
+		// Vanilla forms (Skyrim.esm, ids checked against the file): what the test carries in and back out.
+		constexpr RE::FormID kDagger = 0x0001397E;      // IronDagger      1x2
+		constexpr RE::FormID kSword = 0x00012EB7;       // IronSword       1x3
+		constexpr RE::FormID kGreatsword = 0x0001359D;  // IronGreatsword  2x4
+		constexpr RE::FormID kArrow = 0x0001397D;       // IronArrow       1x3 x100
+		constexpr RE::FormID kHelmet = 0x00012E4D;      // ArmorIronHelmet 2x2
+		constexpr RE::FormID kPotion = 0x0003EADD;      // RestoreHealth01 1x1 x5
+
+		struct Step
+		{
+			const char*           name;
+			std::function<int()>  run;  // 1 done, 0 wait, -1 fail
+			float                 timeout{ 4.0f };
+		};
+
+		bool                      g_running = false;
+		std::vector<Step>         g_steps;
+		size_t                    g_i = 0;
+		Clock::time_point         g_stepStart{};
+		int                       g_pass = 0, g_fail = 0;
+		std::map<RE::FormID, int> g_baseline;   // counts before the test
+		std::map<RE::FormID, int> g_added;      // what the test put in (taken back out at the end)
+		RE::TESForm*              g_baseRight = nullptr;
+		std::string               g_note;       // detail for the current step's PASS/FAIL line
+		std::string               g_pageReport;
+		std::string               g_uid;
+		std::pair<int, int>       g_spot{};
+		int                       g_waitCount = 0;
+
+		void Print(const std::string& a_t)
+		{
+			SKSE::log::info("uitest: {}", a_t);
+			if (auto* c = RE::ConsoleLog::GetSingleton()) {
+				c->Print(("AshanCore uitest: " + a_t).c_str());
+			}
+		}
+
+		RE::PlayerCharacter* P() { return RE::PlayerCharacter::GetSingleton(); }
+		RE::TESBoundObject*  F(RE::FormID a_id) { return RE::TESForm::LookupByID<RE::TESBoundObject>(a_id); }
+
+		int Count(RE::FormID a_id)
+		{
+			auto* o = F(a_id);
+			if (!o || !P()) {
+				return 0;
+			}
+			const auto counts = P()->GetInventoryCounts();
+			const auto it = counts.find(o);
+			return it == counts.end() ? 0 : it->second;
+		}
+
+		void Add(RE::FormID a_id, int a_n)
+		{
+			if (auto* o = F(a_id); o && P()) {
+				P()->AddObjectToContainer(o, nullptr, a_n, nullptr);
+				g_added[a_id] += a_n;
+			}
+		}
+
+		bool Invariants()
+		{
+			Inv::RefreshNow();
+			const auto v = Inv::Validate();
+			if (!v.empty()) {
+				g_note = "grid: " + v;
+				return false;
+			}
+			return true;
+		}
+
+		bool RightIs(RE::FormID a_id)
+		{
+			auto* f = P() ? P()->GetEquippedObject(false) : nullptr;
+			return f && f->GetFormID() == a_id;
+		}
+
+		void Finish(const char* a_why)
+		{
+			// Take back what the test brought, whatever happened.
+			auto* player = P();
+			if (player) {
+				for (const auto& [id, n] : g_added) {
+					auto* o = F(id);
+					const int extra = Count(id) - g_baseline[id];
+					if (o && extra > 0) {
+						player->RemoveItem(o, extra, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+					}
+				}
+				if (g_baseRight && g_baseRight->As<RE::TESBoundObject>() && !RightIs(g_baseRight->GetFormID())) {
+					RE::ActorEquipManager::GetSingleton()->EquipObject(player, g_baseRight->As<RE::TESBoundObject>());
+				}
+			}
+			UI::SetInventoryOpen(false);
+			Print(std::format("{} - {} passed, {} failed", a_why, g_pass, g_fail));
+			g_running = false;
+		}
+
+		void Build()
+		{
+			g_steps.clear();
+			g_steps.push_back({ "fill", [] {
+								   Add(kDagger, 2);
+								   Add(kSword, 1);
+								   Add(kGreatsword, 1);
+								   Add(kArrow, 30);
+								   Add(kHelmet, 1);
+								   Add(kPotion, 3);
+								   return 1;
+							   } });
+			g_steps.push_back({ "fill: every unit has exactly one spot", [] {
+								   if (!Invariants()) {
+									   return -1;
+								   }
+								   const auto s = Inv::GetStats();
+								   g_note = std::format("{} units, {} placed, {} overflow", s.units, s.placed, s.overflow);
+								   const bool ok = !Inv::FirstUnitOf(kDagger).empty() && !Inv::FirstUnitOf(kGreatsword).empty() &&
+				                                   !Inv::FirstUnitOf(kPotion).empty() && s.placed + s.overflow + s.floating == s.units;
+								   return ok ? 1 : -1;
+							   } });
+			g_steps.push_back({ "page draws what the grid holds", [] {
+								   if (g_waitCount++ == 0) {
+									   g_pageReport.clear();
+									   Inv::RequestPush();
+									   return 0;
+								   }
+								   if (g_waitCount == 10) {
+									   Overlay::PostScript("window.AshanUI && AshanUI.selfCheck();");
+								   }
+								   if (g_pageReport.empty()) {
+									   return 0;
+								   }
+								   // "test|page|<items drawn>|<held drawn>"
+								   const auto s = Inv::GetStats();
+								   g_note = g_pageReport + std::format(" vs {} placed", s.placed);
+								   return g_pageReport.find(std::format("|{}|", s.placed)) != std::string::npos ? 1 : -1;
+							   },
+				6.0f });
+			g_steps.push_back({ "lift + place a dagger in the far corner", [] {
+								   g_uid = Inv::FirstUnitOf(kDagger);
+								   Inv::Command({ "lift", g_uid });
+								   if (!Inv::PlaceFromEnd(g_uid)) {
+									   g_note = "no free spot";
+									   return -1;
+								   }
+								   const auto s = Inv::SpotOf(g_uid);
+								   if (!s) {
+									   g_note = "not placed";
+									   return -1;
+								   }
+								   g_spot = *s;
+								   g_note = std::format("at {},{}", s->first, s->second);
+								   return Invariants() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "the spot survives a rebuild", [] {
+								   Inv::RefreshNow();
+								   const auto s = Inv::SpotOf(g_uid);
+								   g_note = s ? std::format("at {},{}", s->first, s->second) : "gone";
+								   return s && *s == g_spot ? 1 : -1;
+							   } });
+			g_steps.push_back({ "equip the sword from the pack", [] {
+								   if (g_waitCount++ == 0) {
+									   Inv::Command({ "equip", Inv::FirstUnitOf(kSword) });
+									   return 0;
+								   }
+								   if (!RightIs(kSword)) {
+									   return 0;
+								   }
+								   Inv::RefreshNow();
+								   g_note = "sword in hand";
+								   return Inv::FirstUnitOf(kSword).empty() && Invariants() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "equip the greatsword: the sword comes back to the cursor", [] {
+								   if (g_waitCount++ == 0) {
+									   Inv::Command({ "equip", Inv::FirstUnitOf(kGreatsword) });
+									   return 0;
+								   }
+								   Inv::RefreshNow();
+								   if (!RightIs(kGreatsword) || Inv::FloatingOf(kSword) == 0) {
+									   return 0;
+								   }
+								   g_note = "greatsword in hand, sword held";
+								   Inv::Command({ "settleall" });
+								   return Invariants() && Inv::FloatingOf(kSword) == 0 ? 1 : -1;
+							   } });
+			g_steps.push_back({ "unequip the greatsword to the cursor", [] {
+								   if (g_waitCount++ == 0) {
+									   Inv::Command({ "unequip", "eq:main:" + Inv::PlainKey(kGreatsword) + ":R" });
+									   return 0;
+								   }
+								   Inv::RefreshNow();
+								   if (RightIs(kGreatsword) || Inv::FloatingOf(kGreatsword) == 0) {
+									   return 0;
+								   }
+								   Inv::Command({ "settleall" });
+								   g_note = "back in the pack";
+								   return Invariants() && !Inv::FirstUnitOf(kGreatsword).empty() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "drop a dagger on the ground", [] {
+								   static int before = 0;
+								   if (g_waitCount++ == 0) {
+									   before = Count(kDagger);
+									   Inv::Command({ "drop", Inv::FirstUnitOf(kDagger) });
+									   return 0;
+								   }
+								   if (Count(kDagger) != before - 1) {
+									   return 0;
+								   }
+								   // Pick the test's dagger back off the floor (deleted, so the lab stays clean).
+								   int found = 0;
+								   if (auto* tes = RE::TES::GetSingleton()) {
+									   tes->ForEachReferenceInRange(P(), 600.0f, [&](RE::TESObjectREFR* a_r) {
+										   if (a_r && a_r->GetBaseObject() && a_r->GetBaseObject()->GetFormID() == kDagger && !a_r->IsDisabled()) {
+											   a_r->Disable();
+											   a_r->SetDelete(true);
+											   ++found;
+										   }
+										   return RE::BSContainer::ForEachResult::kContinue;
+									   });
+								   }
+								   g_added[kDagger] -= 1;
+								   g_note = std::format("{} on the floor (removed)", found);
+								   return Invariants() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "use a potion", [] {
+								   static int before = 0;
+								   if (g_waitCount++ == 0) {
+									   before = Count(kPotion);
+									   Inv::Command({ "use", Inv::FirstUnitOf(kPotion) });
+									   return 0;
+								   }
+								   if (Count(kPotion) != before - 1) {
+									   return 0;
+								   }
+								   g_added[kPotion] -= 1;
+								   g_note = "drunk";
+								   return Invariants() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "overfill: no spot = over-encumbered (I3), pickups refused (I4)", [] {
+								   if (g_waitCount++ == 0) {
+									   Add(kGreatsword, 12);  // 12 x (2x4) = 96 cells > a 13x7 pack
+									   return 0;
+								   }
+								   Inv::RefreshNow();
+								   if (!Inv::Overfull()) {
+									   return g_waitCount > 30 ? -1 : 0;
+								   }
+								   const bool enc = P()->IsOverEncumbered();
+								   const bool refuse = !Inv::WouldAcceptPickup(F(kGreatsword), 1);
+								   g_note = std::format("over-encumbered {}, greatsword pickup refused {}", enc, refuse);
+								   return enc && refuse && Invariants() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "make room: encumbrance lifts", [] {
+								   if (g_waitCount++ == 0) {
+									   P()->RemoveItem(F(kGreatsword), 12, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+									   g_added[kGreatsword] -= 12;
+									   return 0;
+								   }
+								   Inv::RefreshNow();
+								   if (Inv::Overfull()) {
+									   return 0;
+								   }
+								   g_note = "room again";
+								   return !P()->IsOverEncumbered() && Inv::WouldAcceptPickup(F(kPotion), 1) && Invariants() ? 1 : -1;
+							   } });
+			g_steps.push_back({ "nothing lost, nothing duplicated", [] {
+								   // Every test form is at baseline + what the test still holds (dropped/drunk accounted for).
+								   for (const auto& [id, n] : g_added) {
+									   const int expect = g_baseline[id] + n;
+									   if (Count(id) != expect) {
+										   g_note = std::format("form {:08X}: {} carried, {} expected", id, Count(id), expect);
+										   return -1;
+									   }
+								   }
+								   g_note = "counts match";
+								   return 1;
+							   } });
+		}
+	}
+
+	void Toggle()
+	{
+		if (g_running) {
+			Finish("stopped by key");
+			return;
+		}
+		auto* player = P();
+		auto* cell = player ? player->GetParentCell() : nullptr;
+		const char* edid = cell ? cell->GetFormEditorID() : nullptr;
+		if (!edid || std::string_view(edid) != "AshanMoveLab") {
+			Print(std::format("only runs in the movement lab (coc AshanMoveLab) - this cell is '{}'", edid ? edid : "?"));
+			return;
+		}
+		if (!Overlay::Ready()) {
+			Print("the UI is not running: " + Overlay::Problem());
+			return;
+		}
+		g_baseline.clear();
+		g_added.clear();
+		for (const auto id : { kDagger, kSword, kGreatsword, kArrow, kHelmet, kPotion }) {
+			g_baseline[id] = Count(id);
+		}
+		g_baseRight = player->GetEquippedObject(false);
+		Build();
+		g_i = 0;
+		g_pass = g_fail = 0;
+		g_waitCount = 0;
+		g_stepStart = Clock::now();
+		g_running = true;
+		UI::SetInventoryOpen(true);
+		Print(std::format("started - {} steps (the inventory opens; press the key again to stop)", g_steps.size()));
+	}
+
+	void Tick()
+	{
+		if (!g_running) {
+			return;
+		}
+		if (g_i >= g_steps.size()) {
+			Finish("done");
+			return;
+		}
+		auto& s = g_steps[g_i];
+		g_note.clear();
+		int r = s.run();
+		const float t = std::chrono::duration<float>(Clock::now() - g_stepStart).count();
+		if (r == 0 && t > s.timeout) {
+			r = -1;
+			g_note = "timed out " + g_note;
+		}
+		if (r != 0) {
+			if (r > 0) {
+				++g_pass;
+			} else {
+				++g_fail;
+			}
+			Print(std::format("{} {} - {}", r > 0 ? "PASS" : "FAIL", s.name, g_note));
+			++g_i;
+			g_waitCount = 0;
+			g_stepStart = Clock::now();
+		}
+	}
+
+	void OnPageReport(const std::string& a_line)
+	{
+		g_pageReport = a_line;
+	}
+}

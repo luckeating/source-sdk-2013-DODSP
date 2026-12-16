@@ -10,6 +10,7 @@ namespace Ashan::Settings
 	namespace
 	{
 		Movement g_movement;
+		UI       g_ui;
 
 		std::string Trim(std::string a_text)
 		{
@@ -98,6 +99,47 @@ namespace Ashan::Settings
 				 } },
 			};
 		}
+
+		std::map<std::string, std::function<void(const std::string&)>> UiKeys()
+		{
+			auto& u = g_ui;
+			auto  num = [](float& a_field) {
+				return [&a_field](const std::string& a_value) {
+					try {
+						a_field = std::stof(a_value);
+					} catch (...) {
+						SKSE::log::info("settings: '{}' is not a number, keeping {}", a_value, a_field);
+					}
+				};
+			};
+			auto inum = [](int& a_field) {
+				return [&a_field](const std::string& a_value) {
+					try {
+						a_field = std::stoi(a_value, nullptr, 0);
+					} catch (...) {
+						SKSE::log::info("settings: '{}' is not a whole number, keeping {}", a_value, a_field);
+					}
+				};
+			};
+			auto flag = [](bool& a_field) { return [&a_field](const std::string& a_value) { a_field = ParseBool(a_value); }; };
+			return {
+				{ "bEnable", flag(u.enable) },
+				{ "iGridWidth", inum(u.gridWidth) },
+				{ "iGridHeight", inum(u.gridHeight) },
+				{ "bGridCarryRule", flag(u.gridCarryRule) },
+				{ "bKeysTakeSpace", flag(u.keysTakeSpace) },
+				{ "bStandStillInInventory", flag(u.standStillInInventory) },
+				{ "fCursorSpeed", num(u.cursorSpeed) },
+				{ "bHideVanillaHud", flag(u.hideVanillaHud) },
+				{ "iSelfTestKey", [&u](const std::string& a_value) {
+					 try {
+						 u.selfTestKey = static_cast<std::uint32_t>(std::stoul(a_value, nullptr, 0));
+					 } catch (...) {
+						 SKSE::log::info("settings: '{}' is not a key code", a_value);
+					 }
+				 } },
+			};
+		}
 	}
 
 	void Load()
@@ -108,6 +150,7 @@ namespace Ashan::Settings
 			SKSE::log::info("settings: {} not found, using defaults", path);
 		} else {
 			const auto  keys = Keys();
+			const auto  uiKeys = UiKeys();
 			std::string section, line;
 			while (std::getline(file, line)) {
 				line = Trim(line.substr(0, line.find_first_of(";#")));
@@ -119,14 +162,15 @@ namespace Ashan::Settings
 					continue;
 				}
 				const auto eq = line.find('=');
-				if (eq == std::string::npos || section != "Movement") {
+				if (eq == std::string::npos || (section != "Movement" && section != "UI")) {
 					continue;
 				}
-				const auto key = Trim(line.substr(0, eq));
-				if (const auto it = keys.find(key); it != keys.end()) {
+				const auto  key = Trim(line.substr(0, eq));
+				const auto& table = section == "UI" ? uiKeys : keys;
+				if (const auto it = table.find(key); it != table.end()) {
 					it->second(Trim(line.substr(eq + 1)));
 				} else {
-					SKSE::log::info("settings: unknown key [Movement] {} ignored", key);
+					SKSE::log::info("settings: unknown key [{}] {} ignored", section, key);
 				}
 			}
 		}
@@ -184,7 +228,16 @@ namespace Ashan::Settings
 			m.mantleMaxHeight);
 		SKSE::log::info("settings: [Movement] bClimb = {} (speed {:.0f}, jump-off {:.0f}), bSourceSwim = {}, bLandingDip = {}, bStairSmooth = {}, iAutopilotKey = 0x{:X}",
 			m.climb ? 1 : 0, m.climbSpeed, m.ladderJumpSpeed, m.sourceSwim ? 1 : 0, m.landingDip ? 1 : 0, m.stairSmooth ? 1 : 0, m.autopilotKey);
+
+		auto& u = g_ui;
+		u.gridWidth = (std::clamp)(u.gridWidth, 4, 30);
+		u.gridHeight = (std::clamp)(u.gridHeight, 3, 20);
+		u.cursorSpeed = (std::clamp)(u.cursorSpeed, 0.1f, 10.0f);
+		SKSE::log::info("settings: [UI] bEnable = {}, grid {} x {}, bGridCarryRule = {}, bKeysTakeSpace = {}, bStandStillInInventory = {}, fCursorSpeed = {:.2f}, bHideVanillaHud = {}, iSelfTestKey = 0x{:X}",
+			u.enable ? 1 : 0, u.gridWidth, u.gridHeight, u.gridCarryRule ? 1 : 0, u.keysTakeSpace ? 1 : 0, u.standStillInInventory ? 1 : 0,
+			u.cursorSpeed, u.hideVanillaHud ? 1 : 0, u.selfTestKey);
 	}
 
 	const Movement& GetMovement() { return g_movement; }
+	const UI&       GetUI() { return g_ui; }
 }
