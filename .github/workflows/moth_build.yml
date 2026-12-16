@@ -23,6 +23,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: UI lint
+        shell: pwsh
+        run: |
+          python tools/lint_ui.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
         with:

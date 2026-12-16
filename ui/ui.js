@@ -211,7 +211,7 @@
 		var tip = $('tooltip');
 		var it = S.open && !heldItem() ? findItem(S.hover) : null;
 		if (!it) { tip.classList.add('hidden'); return; }
-		tip.innerHTML = tipHtml(it);
+		$('tipBody').innerHTML = tipHtml(it);
 		tip.classList.remove('hidden');
 		var panel = $('panel').getBoundingClientRect();
 		tip.style.left = Math.max(8, panel.left - 322) + 'px';
@@ -282,6 +282,48 @@
 	document.addEventListener('mousedown', onDown);
 	document.addEventListener('mouseup', onUp);
 	document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+	// Dark Messiah's book frame from stretched pieces (see the .f9 note in ui.css). b = border width in CSS px.
+	// Big frames keep the side ornaments; small ones (the tooltip) only have room for corners and plain lines.
+	function frame9(el, b, big) {
+		var s = b / 52, A = '../art/frame/';
+		function px(v) { return (Math.round(v * 100) / 100) + 'px'; }
+		function piece(name, w, h, stretch) {
+			var i = document.createElement('i');
+			i.style.backgroundImage = 'url(' + A + name + '.png)';
+			if (stretch) i.className = 's';
+			else { if (w) i.style.width = px(w * s); if (h) i.style.height = px(h * s); }
+			return i;
+		}
+		function strip(cls, css, parts) {
+			var d = document.createElement('div'); d.className = cls;
+			for (var k in css) d.style[k] = css[k];
+			parts.forEach(function (p) { d.appendChild(p); });
+			return d;
+		}
+		var f = document.createElement('div'); f.className = 'f9';
+		f.style.left = f.style.top = f.style.right = f.style.bottom = px(-b);
+		var B = px(b);
+		var c = document.createElement('div');
+		c.style.left = c.style.top = c.style.right = c.style.bottom = B;
+		c.style.background = 'url(' + A + 'c.png) 0 0 / 100% 100% no-repeat';
+		f.appendChild(c);
+		['t', 'b'].forEach(function (e) {
+			var css = { left: '0', right: '0', height: B }; css[e === 't' ? 'top' : 'bottom'] = '0';
+			f.appendChild(strip('row', css, big
+				? [piece(e + '1', 256, 52), piece(e + 'p', 0, 0, true), piece(e + '2', 72, 52), piece(e + 'p', 0, 0, true), piece(e + '3', 257, 52)]
+				: [piece(e + 'c1', 52, 52), piece(e + 'p', 0, 0, true), piece(e + 'c3', 52, 52)]));
+		});
+		['l', 'r'].forEach(function (e) {
+			var css = { top: B, bottom: B, width: B }; css[e === 'l' ? 'left' : 'right'] = '0';
+			f.appendChild(strip('col', css, big
+				? [piece(e + '1', 52, 209), piece(e + 'p', 0, 0, true), piece(e + '2', 52, 293), piece(e + 'p', 0, 0, true), piece(e + '3', 52, 209)]
+				: [piece(e + 'p', 0, 0, true)]));
+		});
+		el.insertBefore(f, el.firstChild);
+	}
+	frame9($('panel'), 26, true);
+	frame9($('tooltip'), 18, false);
 
 	// ---------------- API for the game ----------------
 	window.AshanUI = {
