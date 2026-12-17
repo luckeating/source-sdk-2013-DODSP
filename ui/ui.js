@@ -216,7 +216,7 @@
 		var d = S.pageDrag; if (!d) return false;
 		S.pageDrag = null;
 		$('pageGhost').classList.add('hidden');
-		if (!d.moved) send('mag|active|' + d.page);
+		if (!d.moved) { if (S.book && S.book.viewing) bookMsg('Wear this book to make its pages active.'); else send('mag|active|' + d.page); }
 		else if (!overBook()) send('mag|unbind|' + d.page);
 		renderBook();
 		return true;
