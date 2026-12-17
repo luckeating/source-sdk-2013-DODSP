@@ -14,7 +14,26 @@
 	<div id="prompt" class="hidden"><span class="key"></span><span class="verb"></span><span class="name"></span></div>
 	<div id="enemy" class="hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div><div class="info"></div></div>
 	<div id="overPlate" class="hidden">Over-encumbered: your pack is full</div>
+	<div id="spellName" class="hidden"></div>
+	<div id="quickBook" class="hidden"></div>
+	<div id="beltGroup" class="hidden"></div>
 </div>
+
+<!-- The spell book (0.6.0, Spellbook A2): the worn book, open beside the pack on the Spells tab. Pages are scrolls
+     bound into it; the game owns which pages a book holds and which are active (mag|verb|args). -->
+<div id="book" class="hidden">
+	<div class="bk-ribbons" id="bkRibbons"></div>
+	<div class="bk-cover"></div>
+	<div class="bk-corner" style="left:-2px;top:-2px"></div><div class="bk-corner" style="right:-2px;top:-2px;transform:scaleX(-1)"></div>
+	<div class="bk-corner" style="left:-2px;bottom:-2px;transform:scaleY(-1)"></div><div class="bk-corner" style="right:-2px;bottom:-2px;transform:scale(-1)"></div>
+	<div class="bk-edge" style="left:12px"></div><div class="bk-edge" style="right:12px"></div>
+	<div class="bk-leaf l"><div class="bk-frame"></div><div id="bkHeadL"></div><div class="bk-plates" id="bkPlatesL"></div><div id="bkBack" class="bk-curl back hidden" data-bk="back"></div><div id="bkMsg" class="bk-msg"></div></div>
+	<div class="bk-leaf r"><div class="bk-frame"></div><div id="bkHeadR"></div><div class="bk-plates" id="bkPlatesR"></div><div id="bkNext" class="bk-curl hidden" data-bk="next"></div></div>
+	<div class="bk-gutter"></div>
+	<div id="bkEmpty" class="hidden">Wear a spell book to open it here:<br>drag one from your pack onto the Book slot.</div>
+	<div id="bkCard" class="hidden"></div>
+</div>
+<div id="pageGhost" class="hidden"></div>
 
 <div id="crArt" class="hidden">
 	<div class="crGlow"></div><div class="crBeam"></div>
@@ -28,7 +47,7 @@
 	<div id="tabs">
 		<div class="tab on" data-tab="pack">Pack</div>
 		<div class="tab" data-tab="char">Character</div>
-		<div class="tab dim" data-tab="spells" title="Coming with the magic rework">Spells</div>
+		<div class="tab" data-tab="spells">Spells</div>
 		<div class="tab dim" data-tab="journal" title="Coming later">Journal</div>
 		<div class="tab dim" data-tab="map" title="Coming later">Map</div>
 	</div>
@@ -58,9 +77,9 @@
 					<div class="eqwrap"><div class="slot" data-slot="ring" style="width:48px;height:42px" data-ghost="../art/cs_ghost_ring.png"></div><span>Ring</span></div>
 					<div class="eqwrap"><div class="slot" data-slot="ammo" style="width:44px;height:64px"></div><span>Ammo</span></div>
 				</div>
-				<!-- Room kept for the spell book slot (magic rework). Not a slot yet: nothing can be put here. -->
+				<!-- The worn spell book (0.6.0): its pages are cast from the left hand; the Spells tab opens it. -->
 				<div class="eqcol" style="padding-top:26px">
-					<div class="eqwrap reserved" title="Spell book (coming with the magic rework)"><div class="slotres" style="width:56px;height:68px"></div><span>Book</span></div>
+					<div class="eqwrap"><div class="slot" data-slot="book" style="width:56px;height:68px"></div><span>Book</span></div>
 					<div id="other" class="hidden"><span>Also worn</span><div id="otherList"></div></div>
 				</div>
 			</div>
@@ -141,9 +160,10 @@
 	<div class="vbox">
 		<img class="frame" src="../art/hud_mana_empty.png" alt="">
 		<div class="fill mana"></div>
+		<div class="fill manacost hidden" id="manaCost"></div>
 		<div class="plate" id="mpNum" style="left:39px"></div>
 	</div>
-	<img class="vicon" id="spellIcon" alt="">
+	<div id="spellBox" class="hidden"><div class="ring" id="spellRing"></div><div class="disc" id="spellDisc"></div><div class="pips" id="spellPips"></div></div>
 </div>
 <div id="belt">
 	<img src="../art/belt.png" alt="">

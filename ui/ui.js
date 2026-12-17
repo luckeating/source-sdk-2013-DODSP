@@ -7,7 +7,8 @@
 	var BELT_X0 = 25, BELT_DX = 47.8;          // belt slot positions in the 480 px belt art
 	var S = { cfg: { gridW: 13, gridH: 7, tipDelay: 150, cmpDelay: 800 }, open: false, inv: null, hud: null, mx: -100, my: -100,
 		down: null, hover: '', heldLocal: null, tab: 'pack', shift: false,
-		cdefs: null, cst: null, cc: { cls: '', vals: null, picks: [], preview: null }, skHover: '', tip: '', msgTimer: 0 };
+		cdefs: null, cst: null, cc: { cls: '', vals: null, picks: [], preview: null }, skHover: '', tip: '', msgTimer: 0,
+		sdefs: null, book: null, bkSchool: '', bkSpread: 0, bkHover: -1, pageDrag: null, bkMsgTimer: 0 };
 	// Item box timing: T.vis = box showing, T.since = when the pointer reached this item, T.warmUntil = a short grace
 	// after leaving an item so moving across gaps does not restart the delay.
 	var T = { vis: false, since: 0, warmUntil: 0, timer: 0, key: '' };
@@ -23,6 +24,210 @@
 	function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 	window.onerror = function (msg, src, line) { send('log|js error ' + msg + ' @' + line); };
 
+	// ---------------- magic (0.6.0) ----------------
+	// Seven schools: their colours (dark, light) and an emblem drawn for this mod (simple shapes, 100 x 100).
+	var SCH = { Fire: ['#c8401c', '#f6a04a'], Water: ['#2463b0', '#7cc0f0'], Earth: ['#4f6b22', '#a9c25a'], Air: ['#3d8aa0', '#bfe6ee'],
+		Prime: ['#6a3aa6', '#c9a2f2'], Light: ['#b88412', '#ffe08a'], Dark: ['#2e2140', '#8a6fb0'] };
+	var SCH_ORDER = ['Fire', 'Water', 'Earth', 'Air', 'Prime', 'Light', 'Dark'];
+	var EMB = {
+		Fire: '<path d="M50 8c8 18 30 28 30 52a30 30 0 0 1-60 0c0-14 8-22 14-30 2 10 8 14 12 14-6-12 0-26 4-36z"/>',
+		Water: '<path d="M50 8C40 30 24 46 24 64a26 26 0 0 0 52 0C76 46 60 30 50 8z"/>',
+		Earth: '<path d="M8 82 36 30l14 22 12-16 30 46z"/>',
+		Air: '<path d="M14 40h46a12 12 0 1 0-12-12" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><path d="M14 58h62a12 12 0 1 1-12 12" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><path d="M20 76h26" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>',
+		Prime: '<path d="M50 6 58 38 90 26 64 50 90 74 58 62 50 94 42 62 10 74 36 50 10 26 42 38z"/>',
+		Light: '<circle cx="50" cy="50" r="18"/><g stroke="currentColor" stroke-width="7" stroke-linecap="round"><path d="M50 8v14M50 78v14M8 50h14M78 50h14M20 20l10 10M70 70l10 10M80 20 70 30M30 70 20 80"/></g>',
+		Dark: '<path d="M62 10a40 40 0 1 0 28 66A34 34 0 0 1 62 10z"/>' };
+	var RANK4 = ['Novice', 'Expert', 'Master', 'Grandmaster'];
+	function emb(school, size) {
+		return '<svg viewBox="0 0 100 100" width="' + size + '" height="' + size + '" style="color:#fff8e6;fill:#fff8e6">' + (EMB[school] || '') + '</svg>';
+	}
+	function disc(school) { var c = SCH[school] || ['#444', '#888']; return 'background:radial-gradient(circle at 40% 35%,' + c[1] + ',' + c[0] + ' 70%)'; }
+	function sealCss(school) { var c = SCH[school] || ['#444', '#888']; return 'background:radial-gradient(circle at 35% 35%,' + c[1] + ',' + c[0] + ' 75%)'; }
+	function sdef(id) { var l = S.sdefs || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+	var ROMAN = ['I', 'II', 'III', 'IV'];
+
+	// The page in the left hand, its recovery, the active-page pips; the name under the crosshair for a moment after
+	// the wheel; the next cast's cost on the mana vial (red when it can't be paid); the quick book while B is held;
+	// the belt's scroll group while it is open. The game owns all of it (h.mag): this only draws.
+	function renderMagicHud(h) {
+		var m = h.mag || {}, box = $('spellBox'), d = m.id ? sdef(m.id) : null, sch = d ? d.schoolName : '';
+		box.classList.toggle('hidden', !d);
+		if (d) {
+			var dk = $('spellDisc');
+			if (dk._sch !== sch) { dk._sch = sch; dk.setAttribute('style', disc(sch)); setHTML(dk, emb(sch, 34)); }
+			var rec = m.recover != null ? m.recover : 1;
+			box.classList.toggle('recover', rec < 1);
+			$('spellRing').style.background = rec < 1 ? 'conic-gradient(#9ccbf2 ' + Math.round(rec * 360) + 'deg, rgba(0,0,0,.6) 0)' : 'none';
+			var pips = '';
+			for (var i = 0; i < (m.slots || 0); i++) pips += (i ? ' ' : '') + (i === m.slot ? '<b>' + ROMAN[i] + '</b>' : ROMAN[i]);
+			setHTML($('spellPips'), m.slots > 1 ? pips : '');
+			box.title = d.name + ' \u00b7 ' + m.cost + ' mana';
+		}
+		var nm = $('spellName');
+		nm.classList.toggle('hidden', !m.flash);
+		if (m.flash) setHTML(nm, esc(m.flash));
+		var mc = $('manaCost');
+		if (d && h.mpm > 0) {
+			var cost = m.cost || 0, full = 314, have = Math.max(0, h.mpv), short = cost > have;
+			var top = Math.min(full, have / h.mpm * full), band = Math.min(top, cost / h.mpm * full);
+			mc.classList.remove('hidden');
+			mc.classList.toggle('short', short);
+			mc.style.height = Math.max(2, short ? top : band) + 'px';
+			mc.style.bottom = (111 + (short ? 0 : top - band)) + 'px';
+		} else mc.classList.add('hidden');
+		var q = $('quickBook');
+		q.classList.toggle('hidden', !m.quick);
+		if (m.quick) {
+			var row = '', sel = m.quick.pages[m.quick.sel], sd = sel && sel.id ? sdef(sel.id) : null;
+			m.quick.pages.forEach(function (p, i) {
+				var pd = p.id ? sdef(p.id) : null;
+				row += pd ? '<div class="qp' + (p.locked ? ' locked' : '') + (i === m.quick.sel ? ' sel' : '') + '" style="' + disc(pd.schoolName) + '">' + emb(pd.schoolName, 26) + '</div>'
+					: '<div class="qp empty' + (i === m.quick.sel ? ' sel' : '') + '"></div>';
+			});
+			setHTML(q, '<div class="qrow">' + row + '</div><div class="qn">' + (sd ? esc(sd.name) + (sel.locked ? ' \u00b7 needs ' + RANK4[sd.rank] + ' ' + sd.schoolName : ' \u00b7 ' + sd.mana + ' mana') : 'Empty page') +
+				'</div><div class="qh">wheel to choose \u00b7 let go of B to ready it</div>');
+		}
+		var g = $('beltGroup');
+		g.classList.toggle('hidden', !m.group || S.open);
+		if (m.group && !S.open) {
+			var gh = '';
+			m.group.items.forEach(function (it, i) {
+				var gd = sdef(it.id);
+				gh += '<div class="gi' + (i === m.group.sel ? ' on' : '') + (it.c ? '' : ' none') + '"><i style="' + sealCss(gd ? gd.schoolName : '') + '"></i>' + esc(gd ? gd.name : it.id) + '<span>' + it.c + '</span></div>';
+			});
+			setHTML(g, gh);
+			g.style.left = ($('belt').offsetLeft + BELT_X0 + m.group.slot * BELT_DX - 70) + 'px';
+		}
+	}
+
+	// ---- the spell book (Spells tab) ----
+	function bookPages() { return S.book && S.book.worn ? S.book.pages : []; }
+	// The pages this spread shows: 8 a spread; with a school ribbon chosen, that school's pages and one empty page.
+	function bookView() {
+		var pages = bookPages(), idx = [];
+		for (var i = 0; i < pages.length; i++) {
+			var d = pages[i].id ? sdef(pages[i].id) : null;
+			if (!S.bkSchool || (d && d.schoolName === S.bkSchool)) idx.push(i);
+		}
+		if (S.bkSchool) { for (var j = 0; j < pages.length; j++) if (!pages[j].id) { idx.push(j); break; } }
+		var spreads = Math.max(1, Math.ceil(idx.length / 8));
+		if (S.bkSpread >= spreads) S.bkSpread = spreads - 1;
+		return { idx: idx.slice(S.bkSpread * 8, S.bkSpread * 8 + 8), spreads: spreads };
+	}
+	function plateHtml(i) {
+		var p = bookPages()[i], d = p && p.id ? sdef(p.id) : null, held = heldItem();
+		if (!d) {
+			var drop = !!(held && held.sch) && S.bkHover === i;
+			return '<div class="bk-plate ' + (drop ? 'drop' : 'empty') + '" data-page="' + i + '"><div class="bk-med"></div><div class="bk-name">' + (drop ? 'Bind it here' : 'Empty page') + '</div></div>';
+		}
+		var act = p.active ? '<div class="bk-act">' + ROMAN[p.active - 1] + '</div>' : '';
+		var lift = S.pageDrag && S.pageDrag.page === i && S.pageDrag.moved;
+		return '<div class="bk-plate' + (p.locked ? ' locked' : '') + (lift ? ' lift' : '') + '" data-page="' + i + '">' + act + '<div class="bk-med" style="' + disc(d.schoolName) + '">' + emb(d.schoolName, 52) + '</div>' +
+			'<div class="bk-name">' + esc(d.name) + '</div><div class="bk-info">Mana ' + d.mana + ' \u00b7 ' + RANK4[d.rank] + '</div></div>';
+	}
+	function renderBook() {
+		var bk = $('book'), show = S.open && S.tab === 'spells';
+		bk.classList.toggle('hidden', !show);
+		if (!show) { $('bkCard').classList.add('hidden'); return; }
+		var b = S.book, worn = !!(b && b.worn && S.sdefs);
+		$('bkEmpty').classList.toggle('hidden', worn);
+		if (!worn) {
+			setHTML($('bkHeadL'), ''); setHTML($('bkHeadR'), ''); setHTML($('bkPlatesL'), ''); setHTML($('bkPlatesR'), ''); setHTML($('bkRibbons'), '');
+			$('bkBack').classList.add('hidden'); $('bkNext').classList.add('hidden'); $('bkCard').classList.add('hidden');
+			return;
+		}
+		var v = bookView(), left = v.idx.slice(0, 4), right = v.idx.slice(4, 8);
+		var used = 0; b.pages.forEach(function (p) { if (p.id) used++; });
+		var headL = S.bkSchool
+			? '<div class="bk-title" style="color:' + SCH[S.bkSchool][0] + '">' + S.bkSchool + '</div><div class="bk-sub">the pages of this school in your book</div><div class="bk-rule"></div>'
+			: '<div class="bk-title">' + esc(b.title) + '</div><div class="bk-sub">' + b.cap + ' pages, ' + used + ' written \u00b7 ' + b.slots + ' can be active</div><div class="bk-rule"></div>';
+		var headR = '<div style="height:42px"></div><div class="bk-sub">' + (v.spreads > 1 ? 'pages ' + (S.bkSpread * 8 + 5) + ' to ' + (S.bkSpread * 8 + 8) : 'click a page to make it active') + '</div><div class="bk-rule"></div>';
+		setHTML($('bkHeadL'), headL); setHTML($('bkHeadR'), headR);
+		setHTML($('bkPlatesL'), left.map(plateHtml).join(''));
+		setHTML($('bkPlatesR'), right.map(plateHtml).join(''));
+		$('bkBack').classList.toggle('hidden', S.bkSpread <= 0);
+		$('bkNext').classList.toggle('hidden', S.bkSpread >= v.spreads - 1);
+		var have = {};
+		b.pages.forEach(function (p) { var d = p.id ? sdef(p.id) : null; if (d) have[d.schoolName] = 1; });
+		var rib = '';
+		SCH_ORDER.forEach(function (sn) {
+			var c = SCH[sn];
+			rib += '<div class="bk-rib' + (S.bkSchool === sn ? ' on' : have[sn] ? '' : ' off') + '" data-bk="school:' + sn + '" title="' + sn + '" style="background:linear-gradient(90deg,' + c[0] + ',' + c[1] + ' 140%)">' + emb(sn, 24) + '</div>';
+		});
+		setHTML($('bkRibbons'), rib);
+		renderBookCard();
+	}
+	// The spell card: the only place a spell's details are shown. It opens on the facing leaf.
+	function renderBookCard() {
+		var card = $('bkCard'), i = S.bkHover, p = i >= 0 ? bookPages()[i] : null, d = p && p.id ? sdef(p.id) : null;
+		if (!d || S.pageDrag || heldItem()) { card.classList.add('hidden'); return; }
+		var mine = S.book.schools ? S.book.schools[SCH_ORDER.indexOf(d.schoolName)] : null;
+		var h = '<div class="t">' + esc(d.name) + '</div><div class="s">' + d.schoolName + ' \u00b7 ' + RANK4[d.rank] + ' page \u00b7 ' + d.mana + ' mana</div><div class="b">' + esc(d.desc) + '</div>';
+		h += '<div class="now">Your ' + d.schoolName + ': <b>' + (mine && mine.rank >= 0 ? RANK4[mine.rank] + ' ' + mine.pts : 'untrained') + '</b></div>';
+		for (var k = 0; k < 4; k++) if (d.ranks[k]) h += '<div class="rk' + (mine && mine.rank === k ? ' on' : '') + '"><b>' + RANK4[k].toUpperCase() + '</b>' + esc(d.ranks[k]) + '</div>';
+		if (p.locked) h += '<div class="no">Needs ' + RANK4[d.rank] + ' ' + d.schoolName + ' to cast.</div>';
+		h += '<div class="hint">' + (p.active ? 'Active page ' + ROMAN[p.active - 1] + ' \u00b7 click to set it aside' : p.locked ? '' : 'Click to make it active') + ' \u00b7 drag to the pack to take it out</div>';
+		setHTML(card, h);
+		card.classList.remove('hidden');
+		var onLeft = $('bkPlatesL').contains(document.querySelector('#book [data-page="' + i + '"]'));
+		card.style.left = (onLeft ? 357 : 38) + 'px';
+		card.style.top = '120px';
+	}
+	function bookMsg(text) {
+		var m = $('bkMsg');
+		m.textContent = text;
+		clearTimeout(S.bkMsgTimer);
+		S.bkMsgTimer = setTimeout(function () { m.textContent = ''; }, 3500);
+	}
+	// A scroll let go over the book: onto the empty page under the pointer, else the first empty page in view.
+	function bookDrop(it) {
+		var t = document.elementFromPoint(S.mx, S.my), pg = closestData(t, 'page'), pages = bookPages(), target = -1;
+		if (pg && !pages[+pg.dataset.page].id) target = +pg.dataset.page;
+		if (target < 0) { var v = bookView().idx; for (var i = 0; i < v.length; i++) if (!pages[v[i]].id) { target = v[i]; break; } }
+		if (target < 0) for (var j = 0; j < pages.length; j++) if (!pages[j].id) { target = j; break; }
+		if (target < 0) { bookMsg('Every page of this book is written.'); return; }
+		send('mag|bind|' + String(it.k).split(':')[0] + '|' + target);
+	}
+	function overBook() { var b = $('book'); if (b.classList.contains('hidden')) return false; var r = b.getBoundingClientRect(); return S.mx >= r.left && S.mx <= r.right + 60 && S.my >= r.top && S.my <= r.bottom; }
+	function bookDown(t, button) {
+		if (button !== 0) return false;
+		var c = closestData(t, 'bk');
+		if (c) {
+			var a = c.dataset.bk;
+			if (a === 'next') S.bkSpread++;
+			else if (a === 'back') S.bkSpread = Math.max(0, S.bkSpread - 1);
+			else if (a.indexOf('school:') === 0) { var sn = a.slice(7); S.bkSchool = S.bkSchool === sn ? '' : sn; S.bkSpread = 0; }
+			renderBook();
+			return true;
+		}
+		var pg = closestData(t, 'page');
+		if (pg && bookPages()[+pg.dataset.page].id) { S.pageDrag = { page: +pg.dataset.page, x: S.mx, y: S.my, moved: false }; return true; }
+		return overBook();
+	}
+	function bookUp() {
+		var d = S.pageDrag; if (!d) return false;
+		S.pageDrag = null;
+		$('pageGhost').classList.add('hidden');
+		if (!d.moved) send('mag|active|' + d.page);
+		else if (!overBook()) send('mag|unbind|' + d.page);
+		renderBook();
+		return true;
+	}
+	function bookMove() {
+		var t = document.elementFromPoint(S.mx, S.my), pg = closestData(t, 'page'), i = pg ? +pg.dataset.page : -1;
+		var d = S.pageDrag;
+		if (d) {
+			if (!d.moved && Math.abs(S.mx - d.x) + Math.abs(S.my - d.y) > 8) { d.moved = true; renderBook(); }
+			var gh = $('pageGhost'), pd = sdef(bookPages()[d.page].id);
+			if (d.moved && pd) {
+				if (gh._sch !== pd.schoolName) { gh._sch = pd.schoolName; gh.setAttribute('style', disc(pd.schoolName)); setHTML(gh, emb(pd.schoolName, 36)); }
+				gh.style.left = (S.mx - 30) + 'px'; gh.style.top = (S.my - 30) + 'px';
+				gh.classList.remove('hidden');
+			}
+		}
+		if (i !== S.bkHover) { S.bkHover = i; renderBook(); }
+	}
+
 	// ---------------- HUD ----------------
 	function setVial(cls, frac, full) {
 		var f = document.querySelectorAll('.vbox .' + cls);
@@ -36,6 +241,7 @@
 			for (var i = 0; i < 9; i++) {
 				var s = el('div', 'bslot', box); s.style.left = (BELT_X0 + i * BELT_DX) + 'px'; s.dataset.belt = i;
 				el('img', '', s); el('span', 'c', s);  // the belt art carries the 1-9 numbers
+				el('i', 'seal hidden', s); el('span', 'grp', s);  // a scroll's wax seal; how many kinds share the slot
 			}
 		}
 		for (var j = 0; j < 9; j++) {
@@ -45,6 +251,11 @@
 			if (b && b.ic) { img.src = b.ic; img.style.display = ''; } else if (!b) { img.removeAttribute('src'); img.style.display = 'none'; }
 			c.textContent = b && b.c > 1 ? b.c : '';
 			slot.title = b && b.n ? b.n : '';
+			var seal = slot.querySelector('.seal'), grp = slot.querySelector('.grp');
+			seal.classList.toggle('hidden', !(b && b.sch));
+			if (b && b.sch) seal.setAttribute('style', sealCss(b.sch));
+			grp.textContent = b && b.more && b.more.length ? '+' + b.more.length : '';
+			if (b && b.more && b.more.length) slot.title += ' (+ ' + b.more.map(function (x) { return x.n; }).join(', ') + ')';
 		}
 	}
 
@@ -56,7 +267,7 @@
 		$('hpNum').textContent = h.hpm ? h.hpv + ' / ' + h.hpm : '';
 		$('mpNum').textContent = h.mpm ? h.mpv + ' / ' + h.mpm : '';
 		setIcon($('weaponIcon'), h.eq && h.eq.weapon);
-		setIcon($('spellIcon'), h.eq && h.eq.spell);
+		renderMagicHud(h);
 		var p = $('prompt');
 		if (h.prompt && !S.open) {
 			p.querySelector('.key').textContent = h.prompt.key;
@@ -427,19 +638,23 @@
 	}
 
 	// ---------------- tabs ----------------
-	var TABS = { pack: 'pagePack', char: 'pageChar' };   // built pages; the others are placeholders in the band
+	// Built pages; the others are placeholders in the band. Spells shows the pack with the worn book open beside it.
+	var TABS = { pack: 'pagePack', char: 'pageChar', spells: 'pagePack' };
+	function packShown() { return S.tab === 'pack' || S.tab === 'spells'; }
 	function setTab(t) {
 		if (!TABS[t] || heldItem()) return;                // a carried item stays on the Pack page
 		S.tab = t;
 		// Pages other than Pack hide the vials and the belt: their numbers are on the page, and the page needs the room.
-		document.body.classList.toggle('tabfull', t !== 'pack');
-		for (var k in TABS) $(TABS[k]).classList.toggle('hidden', k !== t);
+		document.body.classList.toggle('tabfull', TABS[t] !== 'pagePack');
+		['pagePack', 'pageChar'].forEach(function (id) { $(id).classList.toggle('hidden', id !== TABS[t]); });
 		var tabs = document.querySelectorAll('.tab');
 		for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
 		setHover('');
 		updateTooltip(true);
 		S.skHover = ''; S.tip = ''; S.tipEl = null;
 		if (t === 'char') renderCharPage(); else { $('skillTip').classList.add('hidden'); $('crArt').classList.add('hidden'); }
+		S.bkHover = -1; S.pageDrag = null;
+		renderBook();
 	}
 
 	function itemEl(it, cls) {
@@ -448,6 +663,7 @@
 		var img = el('img', '', d); img.src = it.ic; img.alt = it.n;
 		if (it.c > 1) { var c = el('span', 'c', d); c.textContent = it.c; }
 		if (it.q) d.classList.add('quest');
+		if (it.sch) el('i', 'seal', d).setAttribute('style', sealCss(it.sch));
 		return d;
 	}
 
@@ -507,7 +723,7 @@
 		S.inv = st;
 		S.heldLocal = null;
 		$('pname').textContent = st.pname || '';
-		renderGrid(st); renderEquip(st); renderOverflow(st); renderBelt(st.belt); renderChar();
+		renderGrid(st); renderEquip(st); renderOverflow(st); renderBelt(st.belt); renderChar(); renderBook();
 		updateHeld(); updateGhost(); updateTooltip();
 	}
 
@@ -557,7 +773,7 @@
 
 	// Which worn item a pack item is compared with: the slot it would go to (weapons: the main hand).
 	function cmpSlot(it) {
-		if (!it || !it.st || it.st === 'use' || it.st === 'other' || String(it.u).indexOf('eq:') === 0) return null;
+		if (!it || !it.st || it.st === 'use' || it.st === 'other' || it.st === 'belt' || String(it.u).indexOf('eq:') === 0) return null;
 		return it.st;
 	}
 	function delta(d) {
@@ -573,7 +789,11 @@
 		if (it.ar) lines += '<div class="tl">Armour ' + Math.round(it.ar) + (worn ? delta(it.ar - (worn.ar || 0)) : '') + '</div>';
 		if (it.ench) lines += '<div class="te">' + esc(it.ench) + '</div>';
 		if (cmp && !worn) lines += '<div class="tc">Nothing worn there</div>';
-		var hint = it.st === 'use' ? 'Right-click to use' : it.st ? 'Right-click to equip' : '';
+		if (it.spell && sdef(it.spell)) {
+			var sd = sdef(it.spell);
+			lines += '<div class="te">' + esc(sd.name) + ' · ' + sd.schoolName + ' · ' + RANK4[sd.rank] + '</div>';
+		}
+		var hint = it.st === 'use' ? 'Right-click to use' : it.st === 'belt' ? 'Bind it into your book, or put it on the belt to read' : it.st === 'book' ? 'Wear it in the Book slot' : it.st ? 'Right-click to equip' : '';
 		if (it.q) hint = 'Quest item' + (hint ? ' · ' + hint : '');
 		lines += '<div class="th">' + (hint ? hint + ' · ' : '') + 'Value ' + (it.val || 0) + '</div>';
 		return lines;
@@ -590,7 +810,7 @@
 	// one item (or while Shift is held) the worn item's box opens further out, so the hovered item stays nearest.
 	function updateTooltip(force) {
 		var tip = $('tooltip'), wt = $('tipWorn');
-		var it = S.open && S.tab === 'pack' && !heldItem() && T.vis ? findItem(S.hover) : null;
+		var it = S.open && packShown() && !heldItem() && T.vis ? findItem(S.hover) : null;
 		if (!it) { tip.classList.add('hidden'); wt.classList.add('hidden'); T.key = ''; return; }
 		var slot = cmpSlot(it), cmp = slot ? { worn: S.inv.eq ? S.inv.eq[slot] : null } : null;
 		var showWorn = !!(cmp && cmp.worn && (S.shift || now() - T.since >= S.cfg.cmpDelay));
@@ -645,6 +865,7 @@
 		var it = heldItem(); if (!it) return;
 		var tEl = document.elementFromPoint(S.mx, S.my);
 		var slot = closestData(tEl, 'slot'), belt = closestData(tEl, 'belt');
+		if (S.tab === 'spells' && overBook()) { if (it.sch) bookDrop(it); else bookMsg('Only spell scrolls bind into a book.'); return; }
 		if (slot) { send('equip|' + it.u + '|' + slot.dataset.slot); return; }
 		if (belt) { send('belt|' + belt.dataset.belt + '|' + it.u); return; }
 		var t = gridTarget(it);
@@ -663,6 +884,7 @@
 			if (t && t.id === 'lvlup') { setTab('char'); return; }
 		}
 		if (S.tab === 'char') { charDown(t, e.button); return; }
+		if (S.tab === 'spells' && !heldItem() && bookDown(t, e.button)) return;
 		var item = closestData(t, 'u'), belt = closestData(t, 'belt');
 		if (e.button === 2) {
 			if (heldItem()) return;
@@ -683,6 +905,7 @@
 	}
 
 	function onUp(e) {
+		if (S.open && e.button === 0 && bookUp()) { S.down = null; return; }
 		if (!S.open || !S.down || e.button !== 0) { S.down = null; return; }
 		var moved = Math.abs(S.mx - S.down.x) + Math.abs(S.my - S.down.y) > 8;
 		// Drag-and-release places; a click without moving keeps it on the cursor (Diablo 2 click-click).
@@ -694,7 +917,7 @@
 		S.mx = e.clientX; S.my = e.clientY;
 		var c = $('cursor'); c.style.left = (S.mx - 2) + 'px'; c.style.top = (S.my - 2) + 'px';
 		if (!S.open) return;
-		var t = document.elementFromPoint(S.mx, S.my), item = S.tab === 'pack' ? closestData(t, 'u') : null;
+		var t = document.elementFromPoint(S.mx, S.my), item = packShown() ? closestData(t, 'u') : null;
 		setHover(item ? item.dataset.u : '');
 		if (S.tab === 'char') {
 			var sr = closestData(t, 'skill'), id = sr && sr.classList.contains('sk') ? sr.dataset.skill : '';
@@ -705,6 +928,7 @@
 			var te = closestData(t, 'tip');
 			if (te !== S.tipEl) { S.tipEl = te; S.tip = te ? te.dataset.tip : ''; updateCard(); }
 		}
+		if (S.tab === 'spells') bookMove();
 		updateHeld(); updateGhost(); updateTooltip();
 	}
 
@@ -771,6 +995,7 @@
 			$('cursor').classList.toggle('hidden', !o);
 			S.shift = false;
 			if (o) setTab('pack');
+			if (!o) { $('book').classList.add('hidden'); $('pageGhost').classList.add('hidden'); S.pageDrag = null; }
 			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; S.tip = ''; S.tipEl = null; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
@@ -782,6 +1007,14 @@
 		charDefs: function (d) { S.cdefs = d; if (S.tab === 'char') renderCharPage(); },
 		charState: function (c) { S.cst = c; if (S.tab === 'char') renderCharPage(); },
 		charMsg: function (text, ok) { charMsg(text, ok); },
+		spellDefs: function (d) { S.sdefs = d; renderBook(); },
+		book: function (b) { S.book = b; renderBook(); },
+		bookMsg: function (text) { bookMsg(text); },
+		// UI autopilot: the book as drawn ("test|book|<worn>|<plates drawn>|<pages>|<active ribbons>|").
+		bookCheck: function () {
+			var plates = document.querySelectorAll('#book .bk-plate').length, acts = document.querySelectorAll('#book .bk-act').length;
+			send('test|book|' + (S.book && S.book.worn ? 1 : 0) + '|' + plates + '|' + (S.book && S.book.pages ? S.book.pages.length : 0) + '|' + acts + '|');
+		},
 		charPreview: function (p) { S.cc.preview = p; if (S.tab === 'char' && S.cst && !S.cst.created) renderCreate(); },
 		// Self-test of the creation screen: (1) a point spent and taken back rewrites only what changed (the
 		// medallions, skill chips and line-up stay the same elements, the numbers never blank); (2) every card
@@ -838,7 +1071,7 @@
 		selfCheck: function () {
 			var n = document.querySelectorAll('#grid .item').length;
 			var h = heldItem() ? 1 : 0;
-			var shown = S.tab === 'pack' ? !$('pagePack').classList.contains('hidden') && $('pageChar').classList.contains('hidden')
+			var shown = packShown() ? !$('pagePack').classList.contains('hidden') && $('pageChar').classList.contains('hidden')
 				: !$('pageChar').classList.contains('hidden') && $('pagePack').classList.contains('hidden');
 			var rows = document.querySelectorAll('#cSheet .sk').length;
 			var lv = S.cst && S.cst.created ? ($('cClassLevel').textContent.match(/Level (\d+)/) || [0, ''])[1] : '';

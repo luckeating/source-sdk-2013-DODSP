@@ -4,6 +4,10 @@
 #include "Overlay.h"
 #include "Settings.h"
 
+// Windows.h (pulled in by the SKSE headers) maps these to their A versions.
+#undef GetObject
+#undef PlaySound
+
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -540,7 +544,13 @@ namespace Ashan::Magic
 			auto* race = a_a->GetRace();
 			return (race && race->HasKeywordString("ActorTypeUndead")) || a_a->HasKeywordString("ActorTypeUndead");
 		}
-		void Notify(const std::string& a_t) { RE::DebugNotification(a_t.c_str()); }
+		void Notify(const std::string& a_t)
+		{
+			// RE::DebugNotification (the top-left message line), as Inventory calls it
+			using func_t = void (*)(const char*, const char*, bool);
+			static REL::Relocation<func_t> func{ REL::ID(52933) };
+			func(a_t.c_str(), nullptr, true);
+		}
 		void Flash(const std::string& a_t)
 		{
 			g_flash = a_t;
@@ -789,7 +799,7 @@ namespace Ashan::Magic
 					rt.raw(e);
 				}
 				a.raw(Json::Obj().s("id", d.id).s("name", d.name).s("desc", d.desc).n("school", d.school).s("schoolName", kSchools[d.school]).n("rank", d.rank)
-						  .s("rankName", kRankNames[d.rank]).n("cost", d.cost).raw("ranks", rt.str()).str());
+						  .s("rankName", kRankNames[d.rank]).n("cost", d.cost).n("mana", std::lround(d.cost * Settings::GetCharacter().magickaScale)).raw("ranks", rt.str()).str());
 			}
 			return a.str();
 		}
@@ -999,7 +1009,7 @@ namespace Ashan::Magic
 		g_slot = (g_slot + a_dir + static_cast<int>(b->active.size())) % static_cast<int>(b->active.size());
 		g_equipWanted = true;
 		if (const auto* d = CurrentDef()) Flash(std::format("{} \u00B7 {}", d->name, static_cast<int>(d->cost)));
-		RE::PlaySound("UIBookPageTurn");
+		RE::PlaySound("ITMBookPageTurnForwardSD");
 		return true;
 	}
 	void BookKey(bool a_down)
@@ -1009,7 +1019,7 @@ namespace Ashan::Magic
 		if (a_down && !g_bookUp && b) {
 			g_bookUp = true;
 			g_bookSel = b->active.empty() ? 0 : b->active[static_cast<size_t>(std::clamp(g_slot, 0, static_cast<int>(b->active.size()) - 1))];
-			RE::PlaySound("UIBookOpen");
+			RE::PlaySound("ITMBookOpenSD");
 		} else if (!a_down && g_bookUp) {
 			g_bookUp = false;
 			// put the chosen page in the current active slot (if it can be cast)
@@ -1033,7 +1043,7 @@ namespace Ashan::Magic
 			Sanitize();
 			g_equipWanted = true;
 			g_dirty = true;
-			RE::PlaySound("UIBookClose");
+			RE::PlaySound("ITMBookCloseSD");
 		}
 	}
 	bool BookUp() { return g_bookUp; }
@@ -1051,7 +1061,7 @@ namespace Ashan::Magic
 		if (caster) caster->CastSpellImmediate(d->spell, false, nullptr, 1.0f, false, 0.0f, Player());
 		OnCast(*d, true);
 		if (ScholarshipRank() < 3) Player()->RemoveItem(d->scroll, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-		RE::PlaySound("UIBookPageTurn");
+		RE::PlaySound("ITMBookPageTurnForwardSD");
 		g_equipWanted = true;  // Tune changed the shared spell's numbers: the page in hand gets its own back
 		return true;
 	}
