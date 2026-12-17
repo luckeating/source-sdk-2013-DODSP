@@ -1,5 +1,7 @@
 #include "Character.h"
 
+#include "Game.h"
+
 #include "ItemRules.h"
 #include "Overlay.h"
 #include "Settings.h"
@@ -503,12 +505,8 @@ namespace Ashan::Char
 			}
 		}
 
-		void Notify(const std::string& a_text)
-		{
-			using func_t = void (*)(const char*, const char*, bool);
-			static REL::Relocation<func_t> func{ REL::ID(52933) };
-			func(a_text.c_str(), nullptr, true);
-		}
+		void Notify(const std::string& a_text) { Game::Notify(a_text); }
+
 
 		RE::TESBoundObject* Gold() { return RE::TESForm::LookupByID<RE::TESBoundObject>(0x0000000F); }
 		int                 GoldHeld()

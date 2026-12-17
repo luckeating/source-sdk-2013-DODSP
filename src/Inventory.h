@@ -42,7 +42,7 @@ namespace Ashan::Inv
 
 	// JSON pieces the HUD shares.
 	std::string BeltJson();
-	std::string EquippedIconsJson();  // {"weapon": icon, "spell": icon}
+	std::string EquippedIconsJson();  // {"weapon": icon} (the spell in hand is Magic's HUD fields)
 
 	// For the UI autopilot: the grid's own check (empty = all invariants hold) and a forced refresh.
 	std::string Validate();

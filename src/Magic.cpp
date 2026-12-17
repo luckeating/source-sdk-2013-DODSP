@@ -1,6 +1,7 @@
 #include "Magic.h"
 
 #include "Character.h"
+#include "Game.h"
 #include "Overlay.h"
 #include "Settings.h"
 
@@ -309,8 +310,30 @@ namespace Ashan::Magic
 		{
 			auto* p = Player();
 			if (!p || !a_obj) return 0;
+			// Take an unnumbered copy, never a written one: RemoveItem with no list lets the game pick any copy,
+			// and a numbered book taken that way would lose its pages (B1). An unnumbered copy sits either in a list
+			// of its own (the game may give it one) or in the plain count.
+			RE::ExtraDataList* from = nullptr;
+			int                inLists = 0, total = 0;
+			{
+				auto inv = p->GetInventory();
+				if (auto it = inv.find(a_obj); it != inv.end()) {
+					total = it->second.first;
+					if (it->second.second && it->second.second->extraLists) {
+						for (auto* l : *it->second.second->extraLists) {
+							if (!l) continue;
+							inLists += (std::max)(1, l->GetCount());
+							if (!from && BookId(l) == 0 && !l->HasType(RE::ExtraDataType::kWorn) && !l->HasType(RE::ExtraDataType::kWornLeft)) from = l;
+						}
+					}
+				}
+			}
+			if (!from && total - inLists <= 0) {
+				SKSE::log::warn("magic: no unnumbered {:08X} to mark - every copy is a written book", a_obj->GetFormID());
+				return 0;
+			}
 			const auto uid = NextUid();
-			p->RemoveItem(a_obj, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			p->RemoveItem(a_obj, 1, RE::ITEM_REMOVE_REASON::kRemove, from, nullptr);
 			auto* x = new RE::ExtraDataList();
 			x->Add(new RE::ExtraHealth(kIdBase + static_cast<float>(uid)));
 			p->AddObjectToContainer(a_obj, x, 1, nullptr);
@@ -320,6 +343,40 @@ namespace Ashan::Magic
 			b.pages.assign(static_cast<size_t>((std::max)(1, Capacity(b.base))), "");
 			g_books.push_back(b);
 			return uid;
+		}
+
+		// A book opened from the pack without wearing it (right-click: "open"). Its pages can be bound and taken
+		// out; only the worn book's pages can be active. Viewing nothing = the page shows the worn book.
+		RE::FormID    g_viewBase = 0;
+		std::uint16_t g_viewUid = 0;
+		bool Viewing() { return g_viewBase != 0 && !(g_viewBase == g_wornBase && g_viewUid == g_wornUid); }
+		Book* Shown() { return Viewing() ? FindBook(g_viewBase, g_viewUid) : Worn(); }
+		// The shown book, made real for a change: a fresh (never written) book gets its number first.
+		Book* ShownForWrite()
+		{
+			if (!Viewing()) return Worn();
+			if (auto* b = FindBook(g_viewBase, g_viewUid)) return b;
+			if (g_viewUid != 0) {
+				Book nb;  // carries a number but no record (its record was pruned while empty)
+				nb.base = g_viewBase;
+				nb.uid = g_viewUid;
+				nb.pages.assign(static_cast<size_t>((std::max)(1, Capacity(nb.base))), "");
+				g_books.push_back(nb);
+				return &g_books.back();
+			}
+			auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(g_viewBase);
+			if (!obj || CountOf(obj) <= 0) return nullptr;
+			const auto uid = Stamp(obj);
+			if (uid == 0 || !ListOf(g_viewBase, uid)) return nullptr;  // B1
+			g_viewUid = uid;
+			return FindBook(g_viewBase, uid);
+		}
+		// B1: forget empty records of books no longer carried
+		void PruneGhosts()
+		{
+			std::erase_if(g_books, [](const Book& b) {
+				return std::all_of(b.pages.begin(), b.pages.end(), [](const std::string& pg) { return pg.empty(); }) && !ListOf(b.base, b.uid);
+			});
 		}
 
 		// ---------------------------------------------------------------------------------------------------------
@@ -474,6 +531,8 @@ namespace Ashan::Magic
 		bool                      g_castHeld = false;
 		// Rock Blast and Ice Blast burst where their missile lands: the newest one is found a moment after the cast
 		// and watched until it is gone (its last position is the impact).
+		// The newest projectile the player shot with this spell (any of ours when nullptr), within 3000 units.
+		RE::Projectile* NewestProjectile(const RE::MagicItem* a_spell);
 		struct Watch
 		{
 			RE::ObjectRefHandle proj;
@@ -596,13 +655,7 @@ namespace Ashan::Magic
 			auto* race = a_a->GetRace();
 			return (race && race->HasKeywordString("ActorTypeUndead")) || a_a->HasKeywordString("ActorTypeUndead");
 		}
-		void Notify(const std::string& a_t)
-		{
-			// RE::DebugNotification (the top-left message line), as Inventory calls it
-			using func_t = void (*)(const char*, const char*, bool);
-			static REL::Relocation<func_t> func{ REL::ID(52933) };
-			func(a_t.c_str(), nullptr, true);
-		}
+		void Notify(const std::string& a_text) { Game::Notify(a_text); }
 		void Flash(const std::string& a_t)
 		{
 			g_flash = a_t;
@@ -695,6 +748,7 @@ namespace Ashan::Magic
 		{
 			if (w.def < 0) return;
 			const auto& d = g_defs[static_cast<size_t>(w.def)];
+			SKSE::log::info("magic: {} bursts at ({:.0f},{:.0f},{:.0f}){}", d.id, w.last.x, w.last.y, w.last.z, w.found ? "" : " (no missile seen: where the aim met the world)");
 			if (d.id == "IceBlast") IceBlast(d, w.pts, w.rank, w.last);
 			else RockBlast(d, w.pts, w.last);
 		}
@@ -713,7 +767,12 @@ namespace Ashan::Magic
 			if (down.hit) return { at.x, at.y, down.p.z + 2.0f };
 			return { at.x, at.y, at.z - 60.0f };
 		}
-		void Blink(const Def& d, int pts, int r) { Player()->SetPosition(BlinkTarget(d, pts, r), true); }
+		void Blink(const Def& d, int pts, int r)
+		{
+			const auto to = BlinkTarget(d, pts, r);
+			SKSE::log::info("magic: Blink to ({:.0f},{:.0f},{:.0f})", to.x, to.y, to.z);
+			Player()->SetPosition(to, true);
+		}
 		void TimeControl(const Def& d, int pts, int r)
 		{
 			const float secs = d.N("seconds", 0) + pts * d.N("seconds", 1) + d.N("secondsextra", r);
@@ -756,6 +815,7 @@ namespace Ashan::Magic
 			const int  pts = a_fromScroll ? g_scrollSkill : (std::max)(1, sk.pts);
 			const int  r = a_fromScroll ? d.rank : (std::max)(0, sk.rank);
 			const auto& id = d.id;
+			SKSE::log::info("magic: cast {} from a {} - skill {}, {}", id, a_fromScroll ? "scroll" : "page", pts, kRankNames[r]);
 			if (id == "FrozenGround") FrozenGround(d, pts, r);
 			else if (id == "IceBlast" || id == "RockBlast") {
 				Watch w;
@@ -890,11 +950,15 @@ namespace Ashan::Magic
 		std::string BookJson()
 		{
 			Json::Obj o;
-			auto*     b = Worn();
-			o.b("worn", b != nullptr);
+			auto*     b = Shown();
+			Book      fresh;  // an opened book never written yet: its empty pages
+			if (!b && Viewing()) {
+				fresh.base = g_viewBase;
+				fresh.pages.assign(static_cast<size_t>((std::max)(1, Capacity(g_viewBase))), "");
+				b = &fresh;
+			}
+			o.b("worn", Worn() != nullptr).b("viewing", Viewing()).b("shown", b != nullptr);
 			if (b) {
-				RE::TESBoundObject* obj = nullptr;
-				ListOf(b->base, b->uid, &obj);
 				auto* form = RE::TESForm::LookupByID(b->base);
 				o.s("title", form ? form->GetName() : "Spellbook").n("cap", static_cast<double>(b->pages.size())).n("slots", ActiveSlots()).n("slot", g_slot);
 				Json::Arr pages;
@@ -992,13 +1056,6 @@ namespace Ashan::Magic
 	{
 		return a_obj && g_wornBase && a_obj->GetFormID() == g_wornBase && BookId(a_x) == g_wornUid;
 	}
-	std::string WornBookJson()
-	{
-		auto* b = Worn();
-		if (!b) return "null";
-		auto* form = RE::TESForm::LookupByID(b->base);
-		return Json::Obj().s("n", form ? form->GetName() : "Spellbook").s("book", std::format("{:08X}:{}", b->base, b->uid)).str();
-	}
 
 	// ---- the page's verbs ----
 	//   mag|wear|<base hex>|<uid>      wear a book (a fresh one is stamped first)
@@ -1025,13 +1082,11 @@ namespace Ashan::Magic
 			auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(Hex("0x" + a_p[2]));
 			if (!obj || !IsBook(obj)) return;
 			std::uint16_t uid = a_p.size() > 3 ? static_cast<std::uint16_t>(std::atoi(a_p[3].c_str())) : 0;
-			// B1: forget empty records of books no longer carried (build 68 left one per failed wear)
-			std::erase_if(g_books, [](const Book& b) {
-				return std::all_of(b.pages.begin(), b.pages.end(), [](const std::string& pg) { return pg.empty(); }) && !ListOf(b.base, b.uid);
-			});
+			PruneGhosts();  // build 68 left one per failed wear
 			if (uid == 0 || !FindBook(obj->GetFormID(), uid)) {
 				if (CountOf(obj) <= 0) return;
 				uid = Stamp(obj);
+				if (uid == 0) return msg("That book could not be marked as yours (see AshanCore.log).");
 			}
 			if (!ListOf(obj->GetFormID(), uid)) {
 				// B1: the number must read back from the pack, or the book would be worn by no item at all
@@ -1042,6 +1097,8 @@ namespace Ashan::Magic
 			g_wornBase = obj->GetFormID();
 			g_wornUid = uid;
 			g_slot = 0;
+			g_viewBase = 0;  // wearing it shows it
+			g_viewUid = 0;
 			Sanitize();
 			g_equipWanted = true;
 			g_dirty = true;
@@ -1050,20 +1107,34 @@ namespace Ashan::Magic
 			g_wornUid = 0;
 			g_equipWanted = true;
 			g_dirty = true;
+		} else if (verb == "view") {
+			// mag|view|<base hex>|<uid>: open a book from the pack without wearing it; mag|view alone: the worn one
+			auto* obj = a_p.size() > 2 && !a_p[2].empty() ? RE::TESForm::LookupByID<RE::TESBoundObject>(Hex("0x" + a_p[2])) : nullptr;
+			if (obj && IsBook(obj)) {
+				PruneGhosts();
+				g_viewBase = obj->GetFormID();
+				g_viewUid = a_p.size() > 3 ? static_cast<std::uint16_t>(std::atoi(a_p[3].c_str())) : 0;
+				if (auto* vb = FindBook(g_viewBase, g_viewUid); vb && static_cast<int>(vb->pages.size()) < Capacity(vb->base)) vb->pages.resize(static_cast<size_t>(Capacity(vb->base)));
+			} else {
+				g_viewBase = 0;
+				g_viewUid = 0;
+			}
+			g_dirty = true;
 		} else if (verb == "bind" && a_p.size() > 3) {
-			auto* b = Worn();
 			auto* scroll = RE::TESForm::LookupByID<RE::TESBoundObject>(Hex("0x" + a_p[2]));
 			const int page = std::atoi(a_p[3].c_str());
-			if (!b) return msg("Wear a spell book first.");
+			if (!Viewing() && !Worn()) return msg("Wear a spell book, or open one from your pack.");
 			if (!scroll || !g_byScroll.contains(scroll->GetFormID())) return;
 			if (ScholarshipRank() < 0) return msg("Binding scrolls needs the Scholarship skill.");
+			auto* b = ShownForWrite();
+			if (!b) return msg("That book could not be marked as yours (see AshanCore.log).");
 			if (page < 0 || page >= static_cast<int>(b->pages.size()) || !b->pages[static_cast<size_t>(page)].empty()) return msg("That page is taken.");
 			if (CountOf(scroll) <= 0) return;
 			p->RemoveItem(scroll, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 			b->pages[static_cast<size_t>(page)] = g_defs[static_cast<size_t>(g_byScroll[scroll->GetFormID()])].id;
 			g_dirty = true;
 		} else if (verb == "unbind" && a_p.size() > 2) {
-			auto*     b = Worn();
+			auto*     b = Shown();
 			const int page = std::atoi(a_p[2].c_str());
 			if (!b || page < 0 || page >= static_cast<int>(b->pages.size())) return;
 			const auto* d = DefById(b->pages[static_cast<size_t>(page)]);
@@ -1074,6 +1145,7 @@ namespace Ashan::Magic
 			g_equipWanted = true;
 			g_dirty = true;
 		} else if (verb == "active" && a_p.size() > 2) {
+			if (Viewing()) return msg("Wear this book to make its pages active.");
 			auto*     b = Worn();
 			const int page = std::atoi(a_p[2].c_str());
 			if (!b || page < 0 || page >= static_cast<int>(b->pages.size())) return;
@@ -1094,6 +1166,7 @@ namespace Ashan::Magic
 		}
 		Sanitize();
 		PushBook();
+		if (Viewing()) SKSE::log::info("magic: open (not worn) {:08X}:{}", g_viewBase, g_viewUid);
 		if (auto* b = Worn()) {
 			int written = 0;
 			for (auto& pg : b->pages) written += pg.empty() ? 0 : 1;
@@ -1389,21 +1462,7 @@ namespace Ashan::Magic
 			auto& w = *it;
 			if (!w.found) {
 				if (now > w.findBy) {
-					const auto* d = &g_defs[static_cast<size_t>(w.def)];
-					RE::Projectile* best = nullptr;
-					float           life = 1e9f;
-					RE::TES::GetSingleton()->ForEachReferenceInRange(p, 3000.0f, [&](RE::TESObjectREFR* o) {
-						auto* pr = o ? o->As<RE::Projectile>() : nullptr;
-						if (pr) {
-							auto& rt = pr->GetProjectileRuntimeData();
-							auto  sh = rt.shooter.get();
-							if (sh && sh.get() == p && rt.spell == d->spell && rt.livingTime < life) {
-								best = pr;
-								life = rt.livingTime;
-							}
-						}
-						return RE::BSContainer::ForEachResult::kContinue;
-					});
+					auto* best = NewestProjectile(g_defs[static_cast<size_t>(w.def)].spell);
 					if (best) {
 						w.found = true;
 						w.proj = best->GetHandle();
@@ -1558,6 +1617,8 @@ namespace Ashan::Magic
 		g_books.clear();
 		g_wornBase = 0;
 		g_wornUid = 0;
+		g_viewBase = 0;
+		g_viewUid = 0;
 		g_slot = 0;
 		g_scrollSpell = 0;
 		g_watch.clear();
@@ -1698,33 +1759,32 @@ namespace Ashan::Magic
 	}
 	void CastHeld(bool a_down) { g_castHeld = a_down; }
 
-	void Steer_Newest_Impl()
-	{
-		// called a moment after a steerable cast: find the player's newest magic projectile and steer it while held
-		auto* p = Player();
-		RE::Projectile* best = nullptr;
-		float           bestLife = 1e9f;
-		RE::TES::GetSingleton()->ForEachReferenceInRange(p, 1500.0f, [&](RE::TESObjectREFR* o) {
-			auto* pr = o ? o->As<RE::Projectile>() : nullptr;
-			if (pr) {
-				auto& rt = pr->GetProjectileRuntimeData();
-				auto  sh = rt.shooter.get();
-				if (sh && sh.get() == p && rt.spell && IsOurSpell(rt.spell) && rt.livingTime < bestLife) {
-					best = pr;
-					bestLife = rt.livingTime;
-				}
-			}
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
-		if (best) g_steer.push_back({ best->GetHandle(), Clock::now() + std::chrono::seconds(3) });
-	}
-}
-
-namespace Ashan::Magic
-{
-	void Steer_Newest_Impl();
 	namespace
 	{
-		void SteerNewest() { Steer_Newest_Impl(); }
+		RE::Projectile* NewestProjectile(const RE::MagicItem* a_spell)
+		{
+			auto*           p = Player();
+			RE::Projectile* best = nullptr;
+			float           life = 1e9f;
+			RE::TES::GetSingleton()->ForEachReferenceInRange(p, 3000.0f, [&](RE::TESObjectREFR* o) {
+				auto* pr = o ? o->As<RE::Projectile>() : nullptr;
+				if (pr) {
+					auto& rt = pr->GetProjectileRuntimeData();
+					auto  sh = rt.shooter.get();
+					const bool ours = a_spell ? rt.spell == a_spell : (rt.spell && IsOurSpell(rt.spell));
+					if (sh && sh.get() == p && ours && rt.livingTime < life) {
+						best = pr;
+						life = rt.livingTime;
+					}
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return best;
+		}
+		void SteerNewest()
+		{
+			// a moment after a steerable cast: the bolt just shot follows the aim
+			if (auto* best = NewestProjectile(nullptr)) g_steer.push_back({ best->GetHandle(), Clock::now() + std::chrono::seconds(3) });
+		}
 	}
 }

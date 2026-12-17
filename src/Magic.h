@@ -44,7 +44,6 @@ namespace Ashan::Magic
 	std::string ScrollIdOf(const RE::TESBoundObject* a_obj);  // the spell id a scroll carries ("" none)
 	std::uint16_t BookId(const RE::ExtraDataList* a_x);      // a book's own identity (0 = a fresh, empty book)
 	bool        IsWornBook(const RE::TESBoundObject* a_obj, const RE::ExtraDataList* a_x);
-	std::string WornBookJson();                              // the Book slot for the pack's "eq"
 
 	// ---- the HUD ----
 	void AddHudFields(Json::Obj& a_o);

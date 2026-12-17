@@ -5,6 +5,7 @@
 #include "Sounds.h"
 
 #include <atomic>
+#include "Game.h"
 #include "Json.h"
 #include "Magic.h"
 #include "Overlay.h"
@@ -27,13 +28,7 @@ namespace Ashan::Inv
 	{
 		using Clock = std::chrono::steady_clock;
 
-		void Notify(const char* a_text)
-		{
-			// RE::DebugNotification (the top-left message line).
-			using func_t = void (*)(const char*, const char*, bool);
-			static REL::Relocation<func_t> func{ REL::ID(52933) };
-			func(a_text, nullptr, true);
-		}
+		void Notify(const char* a_text) { Game::Notify(a_text); }
 
 		// ---- the game's inventory, grouped into variants -------------------------------------------------------------
 		struct Variant
@@ -640,6 +635,12 @@ namespace Ashan::Inv
 			if (!v || !player || v->Free() <= 0) {
 				return false;
 			}
+			if (Magic::IsBook(v->obj)) {
+				// Right-click a spell book: open it beside the pack without wearing it (the Book slot wears it).
+				Magic::Command({ "mag", "view", std::format("{:08X}", v->obj->GetFormID()), std::to_string(Magic::BookId(v->AnyList())) });
+				Overlay::PostScript("window.AshanUI && AshanUI.openBook && AshanUI.openBook();", "openbook");
+				return true;
+			}
 			if (v->rule.slot == "belt") {
 				Notify("Put the scroll on your belt to read it, or bind it into your book.");
 				return false;
@@ -1201,14 +1202,7 @@ namespace Ashan::Inv
 				break;
 			}
 		}
-		if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-			for (const bool left : { false, true }) {
-				if (auto* f = player->GetEquippedObject(left); f && f->GetFormType() == RE::FormType::Spell) {
-					o.s("spell", "../art/items/spell_fire.png").s("spellName", f->GetName() ? f->GetName() : "");
-					break;
-				}
-			}
-		}
+		// (the spell in hand is Magic's: the HUD's "mag" fields, one owner)
 		return o.str();
 	}
 

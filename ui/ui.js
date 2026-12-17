@@ -108,7 +108,7 @@
 	}
 
 	// ---- the spell book (Spells tab) ----
-	function bookPages() { return S.book && S.book.worn ? S.book.pages : []; }
+	function bookPages() { return S.book && S.book.shown ? S.book.pages : []; }
 	// The pages this spread shows: 8 a spread; with a school ribbon chosen, that school's pages and one empty page.
 	function bookView() {
 		var pages = bookPages(), idx = [];
@@ -136,7 +136,7 @@
 		var bk = $('book'), show = S.open && S.tab === 'spells';
 		bk.classList.toggle('hidden', !show);
 		if (!show) { $('bkCard').classList.add('hidden'); return; }
-		var b = S.book, worn = !!(b && b.worn && S.sdefs);
+		var b = S.book, worn = !!(b && b.shown && S.sdefs);
 		$('bkEmpty').classList.toggle('hidden', worn);
 		if (!worn) {
 			setHTML($('bkHeadL'), ''); setHTML($('bkHeadR'), ''); setHTML($('bkPlatesL'), ''); setHTML($('bkPlatesR'), ''); setHTML($('bkRibbons'), '');
@@ -147,8 +147,9 @@
 		var used = 0; b.pages.forEach(function (p) { if (p.id) used++; });
 		var headL = S.bkSchool
 			? '<div class="bk-title" style="color:' + SCH[S.bkSchool][0] + '">' + S.bkSchool + '</div><div class="bk-sub">the pages of this school in your book</div><div class="bk-rule"></div>'
-			: '<div class="bk-title">' + esc(b.title) + '</div><div class="bk-sub">' + b.cap + ' pages, ' + used + ' written \u00b7 ' + b.slots + ' can be active</div><div class="bk-rule"></div>';
-		var headR = '<div style="height:42px"></div><div class="bk-sub">' + (v.spreads > 1 ? 'pages ' + (S.bkSpread * 8 + 5) + ' to ' + (S.bkSpread * 8 + 8) : 'click a page to make it active') + '</div><div class="bk-rule"></div>';
+			: '<div class="bk-title">' + esc(b.title) + '</div><div class="bk-sub">' + b.cap + ' pages, ' + used + ' written \u00b7 ' +
+				(b.viewing ? 'not worn: put it in the Book slot to cast from it' : b.slots + ' can be active') + '</div><div class="bk-rule"></div>';
+		var headR = '<div style="height:42px"></div><div class="bk-sub">' + (v.spreads > 1 ? 'pages ' + (S.bkSpread * 8 + 5) + ' to ' + (S.bkSpread * 8 + 8) : b.viewing ? 'drop scrolls on empty pages' : 'click a page to make it active') + '</div><div class="bk-rule"></div>';
 		setHTML($('bkHeadL'), headL); setHTML($('bkHeadR'), headR);
 		setHTML($('bkPlatesL'), left.map(plateHtml).join(''));
 		setHTML($('bkPlatesR'), right.map(plateHtml).join(''));
@@ -173,7 +174,7 @@
 		h += '<div class="now">Your ' + d.schoolName + ': <b>' + (mine && mine.rank >= 0 ? RANK4[mine.rank] + ' ' + mine.pts : 'untrained') + '</b></div>';
 		for (var k = 0; k < 4; k++) if (d.ranks[k]) h += '<div class="rk' + (mine && mine.rank === k ? ' on' : '') + '"><b>' + RANK4[k].toUpperCase() + '</b>' + esc(d.ranks[k]) + '</div>';
 		if (p.locked) h += '<div class="no">Needs ' + RANK4[d.rank] + ' ' + d.schoolName + ' to cast.</div>';
-		h += '<div class="hint">' + (p.active ? 'Active page ' + ROMAN[p.active - 1] + ' \u00b7 click to set it aside' : p.locked ? '' : 'Click to make it active') + ' \u00b7 drag to the pack to take it out</div>';
+		h += '<div class="hint">' + (S.book.viewing ? '' : p.active ? 'Active page ' + ROMAN[p.active - 1] + ' \u00b7 click to set it aside \u00b7 ' : p.locked ? '' : 'Click to make it active \u00b7 ') + 'drag to the pack to take it out</div>';
 		setHTML(card, h);
 		card.classList.remove('hidden');
 		var onLeft = $('bkPlatesL').contains(document.querySelector('#book [data-page="' + i + '"]'));
@@ -798,9 +799,11 @@
 		if (cmp && !worn) lines += '<div class="tc">Nothing worn there</div>';
 		if (it.spell && sdef(it.spell)) {
 			var sd = sdef(it.spell);
-			lines += '<div class="te">' + esc(sd.name) + ' · ' + sd.schoolName + ' · ' + RANK4[sd.rank] + '</div>';
+			lines += '<div class="te">' + sd.schoolName + ' \u00b7 ' + RANK4[sd.rank] + ' page</div>';
 		}
-		var hint = it.st === 'use' ? 'Right-click to use' : it.st === 'belt' ? 'Bind it into your book, or put it on the belt to read' : it.st === 'book' ? 'Wear it in the Book slot' : it.st ? 'Right-click to equip' : '';
+		var readable = it.ty === 'book' || it.ty === 'note' || it.ty === 'spelltome';
+		var hint = it.st === 'book' ? 'Right-click to open \u00b7 wear it in the Book slot' : readable ? 'Right-click to read' : it.st === 'use' ? 'Right-click to use' :
+			it.st === 'belt' ? 'Bind it into a book, or put it on the belt to read' : it.st ? 'Right-click to equip' : '';
 		if (it.q) hint = 'Quest item' + (hint ? ' · ' + hint : '');
 		lines += '<div class="th">' + (hint ? hint + ' · ' : '') + 'Value ' + (it.val || 0) + '</div>';
 		return lines;
@@ -887,7 +890,10 @@
 		var t = document.elementFromPoint(S.mx, S.my);
 		if (e.button === 0) {
 			var tab = closestData(t, 'tab');
-			if (tab) { setTab(tab.dataset.tab); return; }
+			if (tab) {
+				if (tab.dataset.tab === 'spells' && S.book && S.book.viewing) send('mag|view|');  // the Spells tab is the worn book
+				setTab(tab.dataset.tab); return;
+			}
 			if (t && t.id === 'lvlup') { setTab('char'); return; }
 		}
 		if (S.tab === 'char') { charDown(t, e.button); return; }
@@ -1002,7 +1008,7 @@
 			$('cursor').classList.toggle('hidden', !o);
 			S.shift = false;
 			if (o) setTab('pack');
-			if (!o) { $('book').classList.add('hidden'); $('pageGhost').classList.add('hidden'); S.pageDrag = null; }
+			if (!o) { $('book').classList.add('hidden'); $('pageGhost').classList.add('hidden'); S.pageDrag = null; if (S.book && S.book.viewing) send('mag|view|'); }
 			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; S.tip = ''; S.tipEl = null; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
@@ -1016,6 +1022,8 @@
 		charMsg: function (text, ok) { charMsg(text, ok); },
 		spellDefs: function (d) { S.sdefs = d; renderBook(); },
 		book: function (b) { S.book = b; renderBook(); },
+		// a spell book right-clicked in the pack: the game opened it, the page shows it beside the pack
+		openBook: function () { S.bkSpread = 0; S.bkSchool = ''; setTab('spells'); },
 		bookMsg: function (text) { bookMsg(text); },
 		// UI autopilot: the book as drawn ("test|book|<worn>|<plates drawn>|<pages>|<active ribbons>|").
 		bookCheck: function () {
