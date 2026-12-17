@@ -453,3 +453,7 @@ body.open #spellName { display: none; }
 #spellMark.actor { width: 54px; height: 54px; margin: -27px 0 0 -27px; border-style: dashed; }
 #spellMark.self { left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-color: rgba(201, 162, 242, .9); }
 body.open #spellMark { display: none; }
+/* over the open book: the item boxes, the carried item and the pointer */
+#tooltip, #tipWorn { z-index: 60; }
+#held { z-index: 96; }
+#cursor { z-index: 99; }
