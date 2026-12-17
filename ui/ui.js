@@ -63,6 +63,13 @@
 			setHTML($('spellPips'), m.slots > 1 ? pips : '');
 			box.title = d.name + ' \u00b7 ' + m.cost + ' mana';
 		}
+		var mk = $('spellMark'), mm = m.mark;
+		mk.classList.toggle('hidden', !mm);
+		if (mm) {
+			mk.className = mm.k;
+			if (mm.k !== 'self') { mk.style.left = (mm.x * window.innerWidth) + 'px'; mk.style.top = (mm.y * window.innerHeight) + 'px'; }
+			else { mk.style.left = ''; mk.style.top = ''; }
+		}
 		var nm = $('spellName');
 		nm.classList.toggle('hidden', !m.flash);
 		if (m.flash) setHTML(nm, esc(m.flash));

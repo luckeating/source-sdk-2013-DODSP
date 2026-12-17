@@ -412,6 +412,8 @@ namespace Ashan::Magic
 			bool Active() const { return Clock::now() < until; }
 			void For(float a_s) { until = Clock::now() + std::chrono::milliseconds(static_cast<int>(a_s * 1000.0f)); }
 		};
+		RE::FormID                g_scrollSpell = 0;  // a scroll just cast it: its own cast event is not a page cast
+		Clock::time_point         g_scrollUntil{};
 		Timed                     g_recover, g_featherFall, g_sanctuary, g_catch, g_haste, g_groupOpen, g_flashName;
 		float                     g_recoverLen = 1.0f;
 		std::string               g_flash;
@@ -452,6 +454,17 @@ namespace Ashan::Magic
 		};
 		std::vector<Steer>        g_steer;
 		bool                      g_castHeld = false;
+		// Rock Blast and Ice Blast burst where their missile lands: the newest one is found a moment after the cast
+		// and watched until it is gone (its last position is the impact).
+		struct Watch
+		{
+			RE::ObjectRefHandle proj;
+			int                 def{ -1 }, pts{ 1 }, rank{ 0 };
+			RE::NiPoint3        last{};
+			bool                found{ false };
+			Clock::time_point   findBy{}, until{};
+		};
+		std::vector<Watch>        g_watch;
 		Clock::time_point         g_steerAt{};      // a steerable bolt was cast: find it a moment later
 		bool                      g_steerPending = false;
 		void                      SteerNewest();  // below
@@ -484,15 +497,13 @@ namespace Ashan::Magic
 			const float yaw = Player()->GetAngleZ(), pitch = Player()->GetAngleX();
 			return { std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), -std::sin(pitch) };
 		}
-		Aim Ray(float a_len)
+		Aim RayBetween(const RE::NiPoint3& from, const RE::NiPoint3& to)
 		{
 			Aim   a;
 			auto* p = Player();
 			auto* cell = p ? p->GetParentCell() : nullptr;
 			auto* world = cell ? cell->GetbhkWorld() : nullptr;
 			if (!world) return a;
-			const auto from = EyePos(), dir = EyeDir();
-			const auto to = from + dir * a_len;
 			RE::bhkPickData pick{};
 			pick.rayInput.from = RE::hkVector4(from.x / kUnits, from.y / kUnits, from.z / kUnits, 0.0f);
 			pick.rayInput.to = RE::hkVector4(to.x / kUnits, to.y / kUnits, to.z / kUnits, 0.0f);
@@ -508,6 +519,7 @@ namespace Ashan::Magic
 			if (pick.rayOutput.rootCollidable) a.ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
 			return a;
 		}
+		Aim Ray(float a_len) { return RayBetween(EyePos(), EyePos() + EyeDir() * a_len); }
 		// Water under a point (interior water objects and the cell's water height): the surface z, or nullopt.
 		std::optional<float> WaterAt(const RE::NiPoint3& a_p, float a_above = 200.0f)
 		{
@@ -532,11 +544,33 @@ namespace Ashan::Magic
 			return std::nullopt;
 		}
 
-		RE::Actor* AimedActor(float a_len = 4000.0f)
+		// The actor on the crosshair line: the nearest one whose middle passes within ~70 units of the line (a cone,
+		// not a pick: the line-of-sight layer skips characters, and a crosshair pick only reaches activation range).
+		// Nothing in front of it on the line: the wall test is the ray to the world.
+		RE::Actor* AimedActor(bool a_dead = false, float a_len = 4000.0f)
 		{
-			const auto a = Ray(a_len);
-			if (!a.hit || !a.ref) return nullptr;
-			return a.ref->As<RE::Actor>();
+			auto*      p = Player();
+			const auto eye = EyePos(), dir = EyeDir();
+			const auto wall = Ray(a_len);
+			const float wallDist = wall.hit ? wall.p.GetDistance(eye) + 60.0f : a_len;
+			RE::Actor* best = nullptr;
+			float      bestAlong = 1e9f;
+			RE::TES::GetSingleton()->ForEachReferenceInRange(p, a_len, [&](RE::TESObjectREFR* o) {
+				auto* a = o ? o->As<RE::Actor>() : nullptr;
+				if (!a || a == p || a->IsDead() != a_dead || a->IsDisabled()) return RE::BSContainer::ForEachResult::kContinue;
+				auto mid = a->GetPosition();
+				mid.z += a_dead ? 15.0f : 70.0f;
+				const auto  to = mid - eye;
+				const float along = to.x * dir.x + to.y * dir.y + to.z * dir.z;
+				if (along <= 0.0f || along > wallDist) return RE::BSContainer::ForEachResult::kContinue;
+				const auto  off = to - dir * along;
+				if (off.Length() < (a_dead ? 90.0f : 70.0f) && along < bestAlong) {
+					best = a;
+					bestAlong = along;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return best;
 		}
 		bool IsUndead(RE::Actor* a_a)
 		{
@@ -562,7 +596,7 @@ namespace Ashan::Magic
 		void FrozenGround(const Def& d, int pts, int r)
 		{
 			const auto a = Ray(3000.0f);
-			if (auto* act = a.ref ? a.ref->As<RE::Actor>() : nullptr; act && !act->IsDead()) {
+			if (auto* act = AimedActor(false, 3000.0f)) {
 				// frozen: paralysed for a moment (Grandmaster: until hit; the engine's paralysis ends on damage anyway)
 				const float secs = d.N("freeze", r, 2.0f);
 				// Skyrim.esm PerkBullseyeParalyze (paralysis by contact; the perk itself is off - perks are replaced)
@@ -605,10 +639,13 @@ namespace Ashan::Magic
 			}
 			g_patches.push_back(pt);
 		}
-		void IceBlast(const Def& d, int pts, int r)
+		void IceBlast(const Def& d, int pts, int r, const RE::NiPoint3& a_at)
 		{
-			const auto a = Ray(4000.0f);
-			if (!a.hit || !g_shard) return;
+			struct
+			{
+				RE::NiPoint3 p;
+			} a{ a_at };
+			if (!g_shard) return;
 			const int   n = static_cast<int>(d.N("shards", r, 7));
 			const float dmg = d.N("sharddamage", 0) + pts * d.N("sharddamage", 1) * (d.N("sharddamage", 2) + 1) / 2.0f;
 			if (!g_shard->effects.empty() && g_shard->effects[0]) g_shard->effects[0]->effectItem.magnitude = dmg * HealthScale();
@@ -624,20 +661,41 @@ namespace Ashan::Magic
 				RE::Projectile::Launch(&h, ld);
 			}
 		}
-		void Blink(const Def& d, int pts, int r)
+		void RockBlast(const Def& d, int pts, const RE::NiPoint3& a_at)
+		{
+			// MM7: bursts on what it hits, hurting everything near - the caster too, if close.
+			const float radius = d.N("radius", 0, 300.0f);
+			RE::TES::GetSingleton()->ForEachReferenceInRange(Player(), 6000.0f, [&](RE::TESObjectREFR* o) {
+				auto* a = o ? o->As<RE::Actor>() : nullptr;
+				if (a && !a->IsDead() && a->GetPosition().GetDistance(a_at) <= radius + 30.0f) {
+					a->DoDamage(Roll(d, "damage", pts), Player(), false);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		}
+		void Burst(const Watch& w)
+		{
+			if (w.def < 0) return;
+			const auto& d = g_defs[static_cast<size_t>(w.def)];
+			if (d.id == "IceBlast") IceBlast(d, w.pts, w.rank, w.last);
+			else RockBlast(d, w.pts, w.last);
+		}
+
+		// Where Blink puts your feet: the aimed point pulled back off a wall, then dropped onto the floor below it
+		// (within 400 units; further down you arrive in the air and fall). Grandmaster: past a thin wall or bars.
+		RE::NiPoint3 BlinkTarget(const Def& d, int pts, int r)
 		{
 			const float range = d.N("range", 0) + pts * d.N("range", 1);
+			const auto  dir = EyeDir();
 			auto        a = Ray(range);
-			RE::NiPoint3 to = a.hit ? a.p - EyeDir() * 40.0f : EyePos() + EyeDir() * range;
-			if (r >= 3 && a.hit) {
-				// Grandmaster: through thin walls and bars - look past the first hit for floor within 64 units
-				const auto past = a.p + EyeDir() * 64.0f;
-				to = past;
-			}
-			to.z -= 100.0f;  // from the eye to the feet
-			if (a.hit && a.n.z > 0.6f) to.z = a.p.z + 2.0f;
-			Player()->SetPosition(to, true);
+			RE::NiPoint3 at = a.hit ? a.p - dir * 40.0f : EyePos() + dir * range;
+			if (r >= 3 && a.hit && a.n.z < 0.6f) at = a.p + dir * 64.0f;
+			if (a.hit && a.n.z > 0.6f && !(r >= 3)) return { a.p.x - dir.x * 20.0f, a.p.y - dir.y * 20.0f, a.p.z + 2.0f };
+			const auto down = RayBetween(at + RE::NiPoint3{ 0, 0, 30.0f }, at - RE::NiPoint3{ 0, 0, 400.0f });
+			if (down.hit) return { at.x, at.y, down.p.z + 2.0f };
+			return { at.x, at.y, at.z - 60.0f };
 		}
+		void Blink(const Def& d, int pts, int r) { Player()->SetPosition(BlinkTarget(d, pts, r), true); }
 		void TimeControl(const Def& d, int pts, int r)
 		{
 			const float secs = d.N("seconds", 0) + pts * d.N("seconds", 1) + d.N("secondsextra", r);
@@ -681,7 +739,15 @@ namespace Ashan::Magic
 			const int  r = a_fromScroll ? d.rank : (std::max)(0, sk.rank);
 			const auto& id = d.id;
 			if (id == "FrozenGround") FrozenGround(d, pts, r);
-			else if (id == "IceBlast") IceBlast(d, pts, r);
+			else if (id == "IceBlast" || id == "RockBlast") {
+				Watch w;
+				w.def = DefIndex(id);
+				w.pts = pts;
+				w.rank = r;
+				w.findBy = Clock::now() + std::chrono::milliseconds(400);
+				w.until = Clock::now() + std::chrono::seconds(6);
+				g_watch.push_back(w);
+			}
 			else if (id == "Blink") Blink(d, pts, r);
 			else if (id == "TimeControl") TimeControl(d, pts, r);
 			else if (id == "FeatherFall") g_featherFall.For(GameMinutesToSeconds(pts * d.N("minutesperpoint", r)));
@@ -705,7 +771,7 @@ namespace Ashan::Magic
 					Raise(a, static_cast<int>(DefById("Reanimate") ? DefById("Reanimate")->N("maxraised", r, 1) : 1));
 				}
 			} else if (id == "Reanimate") {
-				if (auto* a = AimedActor(); a && a->IsDead()) Raise(a, static_cast<int>(d.N("maxraised", r, 1)));
+				if (auto* a = AimedActor(true)) Raise(a, static_cast<int>(d.N("maxraised", r, 1)));
 			}
 			if ((id == "FireBolt" || id == "Fireball") && d.N("steer", 0) > 0) {
 				g_steerPending = true;
@@ -725,7 +791,7 @@ namespace Ashan::Magic
 			{
 				if (e && e->object && e->object.get() == Player()) {
 					const auto it = g_bySpell.find(e->spell);
-					if (it != g_bySpell.end()) {
+					if (it != g_bySpell.end() && !(e->spell == g_scrollSpell && Clock::now() < g_scrollUntil)) {
 						const auto& d = g_defs[static_cast<size_t>(it->second)];
 						SKSE::GetTaskInterface()->AddTask([i = it->second]() { OnCast(g_defs[static_cast<size_t>(i)], false); });
 						(void)d;
@@ -1058,6 +1124,8 @@ namespace Ashan::Magic
 		// a scroll casts at its own rank with ScrollSkill points; it burns unless Scholarship is Grandmaster
 		Tune(*d, g_scrollSkill, d->rank);
 		auto* caster = Player()->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
+		g_scrollSpell = d->spell->GetFormID();
+		g_scrollUntil = Clock::now() + std::chrono::milliseconds(500);
 		if (caster) caster->CastSpellImmediate(d->spell, false, nullptr, 1.0f, false, 0.0f, Player());
 		OnCast(*d, true);
 		if (ScholarshipRank() < 3) Player()->RemoveItem(d->scroll, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
@@ -1082,6 +1150,36 @@ namespace Ashan::Magic
 			m.n("recover", std::round(1000.0f * (1.0f - left / (std::max)(0.05f, g_recoverLen))) / 1000.0f);
 		}
 		if (g_flashName.Active()) m.s("flash", g_flash);
+		// the aiming marker while the cast button is held: where the spell will land, or on whom
+		if (d && g_castHeld && !g_bookUp) {
+			const auto sk = SchoolOfPlayer(d->school);
+			const int  pts = (std::max)(1, sk.pts), r = (std::max)(0, sk.rank);
+			std::optional<RE::NiPoint3> at;
+			std::string                 kind = "point";
+			if (d->id == "Blink") {
+				at = BlinkTarget(*d, pts, r);
+			} else if (d->id == "FireTrap" || d->id == "FrozenGround" || d->id == "Fireball" || d->id == "RockBlast" || d->id == "IceBlast") {
+				if (const auto a = Ray(4000.0f); a.hit) at = a.p;
+			} else if (d->id == "ShrinkingRay" || d->id == "ControlUndead" || d->id == "TimeControl" || d->id == "Reanimate") {
+				kind = "actor";
+				auto* act = AimedActor(d->id == "Reanimate");
+				if (act && (d->id != "ControlUndead" || IsUndead(act))) {
+					auto mid = act->GetPosition();
+					mid.z += d->id == "Reanimate" ? 15.0f : 70.0f;
+					at = mid;
+				} else if (d->id == "TimeControl") {
+					kind = "self";  // nothing aimed at: it hastes you
+				}
+			}
+			if (kind == "self") {
+				m.raw("mark", Json::Obj().s("k", "self").str());
+			} else if (at) {
+				float x = 0, y = 0, z = 0;
+				if (auto* cam = RE::Main::WorldRootCamera(); cam && cam->WorldPtToScreenPt3(*at, x, y, z, 1e-5f) && z > 0.0f) {
+					m.raw("mark", Json::Obj().s("k", kind).n("x", std::round(x * 1000.0f) / 1000.0f).n("y", std::round((1.0f - y) * 1000.0f) / 1000.0f).str());
+				}
+			}
+		}
 		if (g_bookUp && b) {
 			Json::Arr pg;
 			for (auto& id : b->pages) {
@@ -1231,6 +1329,71 @@ namespace Ashan::Magic
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 		}
+		// Rock Blast / Ice Blast: find the missile, follow it, burst where it ends
+		for (auto it = g_watch.begin(); it != g_watch.end();) {
+			auto& w = *it;
+			if (!w.found) {
+				if (now > w.findBy) {
+					const auto* d = &g_defs[static_cast<size_t>(w.def)];
+					RE::Projectile* best = nullptr;
+					float           life = 1e9f;
+					RE::TES::GetSingleton()->ForEachReferenceInRange(p, 3000.0f, [&](RE::TESObjectREFR* o) {
+						auto* pr = o ? o->As<RE::Projectile>() : nullptr;
+						if (pr) {
+							auto& rt = pr->GetProjectileRuntimeData();
+							auto  sh = rt.shooter.get();
+							if (sh && sh.get() == p && rt.spell == d->spell && rt.livingTime < life) {
+								best = pr;
+								life = rt.livingTime;
+							}
+						}
+						return RE::BSContainer::ForEachResult::kContinue;
+					});
+					if (best) {
+						w.found = true;
+						w.proj = best->GetHandle();
+						w.last = best->GetPosition();
+					} else {
+						// no missile seen (cast at a wall point-blank): burst where the aim meets the world
+						const auto a = Ray(4000.0f);
+						w.last = a.hit ? a.p : EyePos() + EyeDir() * 600.0f;
+						Burst(w);
+						it = g_watch.erase(it);
+						continue;
+					}
+				}
+				++it;
+				continue;
+			}
+			auto pr = w.proj.get();
+			auto* proj = pr ? pr->As<RE::Projectile>() : nullptr;
+			const bool gone = !proj || proj->IsDisabled() || proj->GetProjectileRuntimeData().flags.any(RE::Projectile::Flags::kDestroyed) || now > w.until;
+			if (gone) {
+				Burst(w);
+				it = g_watch.erase(it);
+				continue;
+			}
+			w.last = proj->GetPosition();
+			++it;
+		}
+		// Water Walk: 1 spell point every 20 game minutes while you stand on water (none at Grandmaster)
+		if (const auto* ww = DefById("WaterWalk"); ww && ww->spell && !ww->spell->effects.empty() && ww->spell->effects[0] && ww->spell->effects[0]->baseEffect) {
+			static float acc = 0.0f;
+			static auto  lastTick = now;
+			const float  dt = std::chrono::duration<float>(now - lastTick).count();
+			lastTick = now;
+			auto* mt = p->AsMagicTarget();
+			const auto pos = p->GetPosition();
+			const auto w = WaterAt(pos, 40.0f);
+			if (mt && mt->HasMagicEffect(ww->spell->effects[0]->baseEffect) && w && std::fabs(pos.z - *w) < 40.0f && SchoolOfPlayer(ww->school).rank < 3) {
+				acc += (std::min)(dt, 0.5f);
+				const float every = GameMinutesToSeconds(ww->N("drainminutes", 0, 20.0f));
+				if (every > 0.0f && acc >= every) {
+					acc -= every;
+					p->AsActorValueOwner()->DamageActorValue(RE::ActorValue::kMagicka, Settings::GetCharacter().magickaScale);
+				}
+			}
+		}
 		// the scroll group closes by itself
 		if (g_groupSlot >= 0 && !g_groupOpen.Active()) g_groupSlot = -1;
 		// Fire Bolt / Fireball: steer the player's newest bolt toward the crosshair while the button is held
@@ -1238,7 +1401,9 @@ namespace Ashan::Magic
 			g_steerPending = false;
 			SteerNewest();
 		}
-		if (!g_castHeld) g_steer.clear();
+		// (Skyrim fires on release, so the button is up while the bolt flies: a steerable bolt follows the aim
+		// for its flight, up to 3 s, instead of "while held". Casting again lets the old one fly straight.)
+		if (g_castHeld && g_steer.size() > 1) g_steer.erase(g_steer.begin(), g_steer.end() - 1);
 		if (g_steer.empty() == false) {
 			const auto dir = EyeDir();
 			for (auto it = g_steer.begin(); it != g_steer.end();) {
@@ -1339,6 +1504,8 @@ namespace Ashan::Magic
 		g_wornBase = 0;
 		g_wornUid = 0;
 		g_slot = 0;
+		g_scrollSpell = 0;
+		g_watch.clear();
 		g_patches.clear();  // the placed ice is not saved (PlaceObjectAtMe without persist)
 		g_slipped.clear();
 		g_raised.clear();
