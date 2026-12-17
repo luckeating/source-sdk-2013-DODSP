@@ -4,6 +4,7 @@
 #include "Hud.h"
 #include "Sounds.h"
 #include "Inventory.h"
+#include "Magic.h"
 #include "Overlay.h"
 #include "SelfTest.h"
 #include "Settings.h"
@@ -21,6 +22,7 @@ namespace Ashan::UI
 		std::string       g_hovered;           // unit under the cursor (the page reports it)
 		bool              g_gameHeld[3]{};     // mouse buttons the game saw go down (it must also see them go up)
 		bool              g_problemShown = false;
+		constexpr std::uint32_t kBookKey = 0x30;  // B: hold to raise the spell book (Magic)
 
 		// In a game: the player is in the world and neither the main menu nor a loading screen is up. (Not "a save was
 		// loaded": coc from the main menu sends no load/new-game message - 0.3.1 waited for one and never started.)
@@ -90,6 +92,7 @@ namespace Ashan::UI
 					Hud::ForcePush();
 					Inv::RequestPush();
 					Char::OnPageReady();
+					Magic::OnPageReady();
 					// Mouse check: put the pointer at the middle of the screen and ask the page where it landed.
 					Overlay::MouseMove(Overlay::ViewWidth() / 2, Overlay::ViewHeight() / 2);
 					Overlay::PostScript("window.AshanUI && AshanUI.calib();", "calib");
@@ -119,6 +122,9 @@ namespace Ashan::UI
 					SelfTest::OnPageReport(c);
 				} else if (verb == "char") {
 					Char::Command(p);
+				} else if (verb == "mag") {
+					Magic::Command(p);
+					Inv::RequestPush();
 				} else {
 					Inv::Command(p);
 				}
@@ -154,6 +160,7 @@ namespace Ashan::UI
 			}
 			Inv::Tick();
 			Char::Tick();
+			Magic::Tick();
 			Sounds::Tick();
 			Hud::Tick(ctx);
 			SelfTest::Tick();
@@ -186,6 +193,37 @@ namespace Ashan::UI
 				const auto dev = b->GetDevice();
 				const auto code = b->GetIDCode();
 				if (!g_open) {
+					// ---- magic (Magic.h): the wheel steps the active pages, B raises the book, the attack buttons
+					// read a lit scroll and wait out the recovery. Downs only: an up the game expects always passes.
+					const auto qe = b->QUserEvent();
+					const bool castBtn = qe == ue->leftAttack;
+					const bool attackBtn = castBtn || qe == ue->rightAttack;
+					if (dev == RE::INPUT_DEVICE::kMouse && (code == 8 || code == 9)) {
+						if (b->IsDown() && Magic::Wheel(code == 8 ? -1 : 1)) {
+							return false;
+						}
+						return true;
+					}
+					if (dev == RE::INPUT_DEVICE::kKeyboard && code == kBookKey) {
+						if (b->IsDown()) {
+							Magic::BookKey(true);
+						} else if (b->IsUp()) {
+							Magic::BookKey(false);
+						}
+						return false;
+					}
+					if (attackBtn && b->IsDown()) {
+						if (Magic::ScrollAttack() || Magic::BookUp() || (castBtn && Magic::AttackBlocked())) {
+							return false;  // taken: never marked as seen by the game
+						}
+					}
+					if (castBtn) {
+						if (b->IsDown()) {
+							Magic::CastHeld(true);
+						} else if (b->IsUp()) {
+							Magic::CastHeld(false);
+						}
+					}
 					if (dev == RE::INPUT_DEVICE::kMouse && code < 3) {
 						if (b->IsDown()) {
 							g_gameHeld[code] = true;
@@ -319,6 +357,7 @@ namespace Ashan::UI
 		if (!Settings::GetUI().enable) {
 			return;
 		}
+		Magic::OnDataLoaded();
 		Inv::OnDataLoaded();
 		Char::OnDataLoaded();
 		Sounds::Load();

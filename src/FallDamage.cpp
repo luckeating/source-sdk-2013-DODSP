@@ -1,5 +1,7 @@
 #include "FallDamage.h"
 
+#include "Magic.h"
+
 #include "MovementProbe.h"
 #include "Settings.h"
 
@@ -82,6 +84,10 @@ namespace Ashan::FallDamage
 				return;
 			}
 
+			if (Magic::FeatherFall()) {
+				SKSE::log::info("land: impact {:.0f} u/s -> no damage (Feather Fall)", a_impact);
+				return;
+			}
 			float damage = (a_impact - vSafe) * s.fallFatalDamage / (vFatal - vSafe);
 			SKSE::log::info("land: impact {:.0f} u/s, safe up to {:.0f}, fatal {:.0f} -> {:.1f} damage (before perks)", a_impact, vSafe,
 				vFatal, damage);

@@ -65,6 +65,8 @@ namespace Ashan::ItemRules
 			{ "scroll", "Scroll", { 1, 1, 5 }, "scroll_rolled" },
 			{ "book", "Book", { 1, 2, 1 }, "book01" },
 			{ "note", "Note", { 1, 1, 1 }, "scroll_open" },
+			{ "spellscroll", "Spell scroll", { 1, 1, 5 }, "scroll_rolled" },
+			{ "spellbook", "Spell book", { 2, 2, 1 }, "magic_book01" },
 			{ "spelltome", "Spell tome", { 1, 2, 1 }, "magic_book01" },
 			{ "soulgem", "Soul gem", { 1, 1, 1 }, "cr_cristal_purple" },
 			{ "gem", "Gem", { 1, 1, 10 }, "cr_ruby" },
@@ -268,6 +270,12 @@ namespace Ashan::ItemRules
 			if (ft == FT::Misc) {
 				if (a_obj->GetFormID() == 0x0000000A) {
 					return "lockpick";
+				}
+				if (HasKw(a_obj, "AshanSpellbook")) {
+					return "spellbook";  // Magic: worn in the Book slot, pages bound into it
+				}
+				if (HasKw(a_obj, "AshanScroll")) {
+					return "spellscroll";  // Magic: binds into a book, reads from the belt
 				}
 				if (HasKw(a_obj, "VendorItemGem")) {
 					return "gem";
@@ -487,7 +495,7 @@ namespace Ashan::ItemRules
 			{ "arrow", "ammo" }, { "bolt", "ammo" }, { "potion_health", "use" }, { "potion_magicka", "use" },
 			{ "potion_stamina", "use" }, { "potion_cure", "use" }, { "potion", "use" }, { "poison", "use" }, { "food", "use" },
 			{ "drink", "use" }, { "ingredient", "use" }, { "scroll", "use" }, { "book", "use" }, { "note", "use" },
-			{ "spelltome", "use" }
+			{ "spelltome", "use" }, { "spellscroll", "belt" }, { "spellbook", "book" }
 		};
 		if (const auto s = kSlot.find(type); s != kSlot.end()) {
 			r.slot = s->second;

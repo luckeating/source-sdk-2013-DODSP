@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include "Json.h"
+#include "Magic.h"
 #include "Overlay.h"
 #include "Settings.h"
 #include "UI.h"
@@ -45,13 +46,14 @@ namespace Ashan::Inv
 			int                                               count{ 0 };
 			int                                               plain{ 0 };  // not in any extra list (hash 0 only)
 			int                                               wornR{ 0 }, wornL{ 0 };
+			int                                               wornB{ 0 };  // the spell book worn in the Book slot (Magic)
 			RE::ExtraDataList*                                wornListR{ nullptr };
 			RE::ExtraDataList*                                wornListL{ nullptr };
 			std::vector<std::pair<RE::ExtraDataList*, int>>   lists;  // not worn, with this hash
 			bool                                              quest{ false };
 			RE::EnchantmentItem*                              ench{ nullptr };
 
-			int Free() const { return (std::max)(0, count - wornR - wornL); }
+			int Free() const { return (std::max)(0, count - wornR - wornL - wornB); }
 			int Units() const { return rule.noSpace ? 0 : (Free() + rule.stack - 1) / rule.stack; }
 			int UnitCount(int a_i) const { return (std::clamp)(Free() - a_i * rule.stack, 0, rule.stack); }
 			RE::ExtraDataList* AnyList() const { return lists.empty() ? nullptr : lists.front().first; }
@@ -105,6 +107,13 @@ namespace Ashan::Inv
 				std::uint8_t s = 0;
 				std::memcpy(&s, &e->soul, 1);  // SOUL_LEVEL in a one-byte enum set
 				h = Fnv(h ^ 5, &s, sizeof(s));
+				any = true;
+			}
+			// A spell book is its own variant: its pages belong to that one book (Magic, M1). Only books: other items
+			// keep stacking whatever unique id the game gives them.
+			if (auto* e = a_x->GetByType<RE::ExtraUniqueID>(); e && e->uniqueID && Magic::IsBook(RE::TESForm::LookupByID<RE::TESBoundObject>(e->baseID))) {
+				const auto id = e->uniqueID;
+				h = Fnv(h ^ 6, &id, sizeof(id));
 				any = true;
 			}
 			if (a_quest && a_x->HasType(RE::ExtraDataType::kAliasInstanceArray)) {
@@ -174,7 +183,9 @@ namespace Ashan::Inv
 						if (auto* t = x->GetByType<RE::ExtraTextDisplayData>(); t && !t->displayName.empty()) {
 							v.name = t->displayName.c_str();
 						}
-						if (x->HasType(RE::ExtraDataType::kWorn)) {
+						if (Magic::IsWornBook(obj, x)) {
+							v.wornB += c;
+						} else if (x->HasType(RE::ExtraDataType::kWorn)) {
 							v.wornR += c;
 							v.wornListR = x;
 						} else if (x->HasType(RE::ExtraDataType::kWornLeft)) {
@@ -226,6 +237,10 @@ namespace Ashan::Inv
 
 		// Belt: nine variant keys (stable across saves through the co-save's form id resolution).
 		std::array<std::string, 9> g_belt;
+		// Scroll groups (Half-Life 2): a slot that holds a scroll can hold more kinds of scroll; the key opens the
+		// group above the slot and steps down it, attack reads the lit one (Magic::SetGroup / ScrollAttack).
+		std::array<std::vector<std::string>, 9> g_beltMore;
+		bool IsScrollKey(const std::string& a_key);
 
 		void NeedsFromSnapshot()
 		{
@@ -311,6 +326,17 @@ namespace Ashan::Inv
 			return it == g_snap.vars.end() ? nullptr : &it->second;
 		}
 
+		// A key of one of our spell scrolls (by its base form: the binding outlives the last one carried).
+		RE::TESBoundObject* ObjOfKey(const std::string& a_key)
+		{
+			try {
+				return a_key.empty() ? nullptr : RE::TESForm::LookupByID<RE::TESBoundObject>(static_cast<RE::FormID>(std::stoul(a_key.substr(0, a_key.find(':')), nullptr, 16)));
+			} catch (...) {
+				return nullptr;
+			}
+		}
+		bool IsScrollKey(const std::string& a_key) { return Magic::IsScroll(ObjOfKey(a_key)); }
+
 		// ---- I4: hand back loot that does not fit ---------------------------------------------------------------------
 		void ContainerReturns()
 		{
@@ -380,6 +406,9 @@ namespace Ashan::Inv
 				o.n("x", a_x).n("y", a_y);
 			}
 			o.n("val", a_v.obj ? a_v.obj->GetGoldValue() : 0);
+			if (const int sch = Magic::SchoolOf(a_v.obj); sch >= 0) {
+				o.s("sch", Magic::SchoolName(sch)).s("spell", Magic::ScrollIdOf(a_v.obj));
+			}
 			if (auto* w = a_v.obj ? a_v.obj->As<RE::TESObjectWEAP>() : nullptr) {
 				o.n("dmg", w->GetAttackDamage());
 			}
@@ -459,6 +488,11 @@ namespace Ashan::Inv
 					}
 				}
 			}
+			for (const auto& [k, v] : g_snap.vars) {
+				if (v.wornB > 0) {
+					eq.raw("book", ItemJson(v, "eq:book:" + k + ":B", v.wornB));
+				}
+			}
 			root.raw("items", items.str()).raw("held", held.str()).raw("overflow", overflow.str()).raw("other", other.str());
 			root.raw("eq", eq.str()).b("twoHanded", twoHanded).raw("belt", BeltJson());
 			return root.str();
@@ -504,8 +538,27 @@ namespace Ashan::Inv
 				return false;
 			}
 			const auto& r = v->rule;
-			if (r.slot.empty() || r.slot == "use") {
-				return false;
+			if (Magic::IsBook(v->obj)) {
+				// A spell book goes in the Book slot only; the one there comes back to the cursor.
+				if (!a_slot.empty() && a_slot != "book") {
+					return false;
+				}
+				for (const auto& [k, w] : g_snap.vars) {
+					if (w.wornB > 0) {
+						ExpectFloat(k);
+					}
+				}
+				if (a_idx >= 0) {
+					g_pack.Renumber(a_key, a_idx, v->Units());
+				}
+				const auto uid = Magic::BookId(v->AnyList());
+				Magic::Command({ "mag", "wear", std::format("{:08X}", v->obj->GetFormID()), std::to_string(uid) });
+				Sounds::Item(v->obj, Sounds::Event::kEquip);
+				SKSE::log::info("pack: wear the book {} ({})", v->name, a_key);
+				return true;
+			}
+			if (r.slot.empty() || r.slot == "use" || r.slot == "belt") {
+				return false;  // "belt": spell scrolls are read from the belt only
 			}
 			if (a_slot.empty()) {
 				a_slot = r.slot;
@@ -543,6 +596,15 @@ namespace Ashan::Inv
 			auto*       player = RE::PlayerCharacter::GetSingleton();
 			if (!v || !player) {
 				return false;
+			}
+			if (a_slot == "book") {
+				if (v->wornB <= 0) {
+					return false;
+				}
+				ExpectFloat(a_key);
+				Magic::Command({ "mag", "unwear" });
+				Sounds::Item(v->obj, Sounds::Event::kUnequip);
+				return true;
 			}
 			const int n = a_left ? v->wornL : v->wornR;
 			if (n <= 0) {
@@ -582,6 +644,10 @@ namespace Ashan::Inv
 			const auto* v = FindVar(a_key);
 			auto*       player = RE::PlayerCharacter::GetSingleton();
 			if (!v || !player || v->Free() <= 0) {
+				return false;
+			}
+			if (v->rule.slot == "belt") {
+				Notify("Put the scroll on your belt to read it, or bind it into your book.");
 				return false;
 			}
 			if (v->rule.slot != "use") {
@@ -705,6 +771,7 @@ namespace Ashan::Inv
 		// ---- co-save ---------------------------------------------------------------------------------------------------
 		constexpr std::uint32_t kGrid = 'GRID';
 		constexpr std::uint32_t kBelt = 'BELT';
+		constexpr std::uint32_t kBeltMore = 'BLT2';  // the extra scrolls of each belt slot (0.6.0)
 		constexpr std::uint32_t kVersion = 1;
 
 		bool SplitKey(const std::string& a_key, RE::FormID& a_id, std::uint64_t& a_hash)
@@ -751,6 +818,18 @@ namespace Ashan::Inv
 					a_s->WriteRecordData(h);
 				}
 			}
+			if (a_s->OpenRecord(kBeltMore, kVersion)) {
+				for (const auto& more : g_beltMore) {
+					a_s->WriteRecordData(static_cast<std::uint32_t>(more.size()));
+					for (const auto& k : more) {
+						RE::FormID    fid = 0;
+						std::uint64_t h = 0;
+						SplitKey(k, fid, h);
+						a_s->WriteRecordData(fid);
+						a_s->WriteRecordData(h);
+					}
+				}
+			}
 		}
 
 		// Loading is split so one co-save hub (CoSave.cpp) can hand each record to its owner.
@@ -782,6 +861,21 @@ namespace Ashan::Inv
 					a_s->ReadRecordData(h);
 					k = (fid && a_s->ResolveFormID(fid, nid)) ? KeyOf(nid, h) : "";
 				}
+			} else if (type == kBeltMore) {
+				for (auto& more : g_beltMore) {
+					more.clear();
+					std::uint32_t n = 0;
+					a_s->ReadRecordData(n);
+					for (std::uint32_t i = 0; i < n && i < 64; ++i) {
+						RE::FormID    fid = 0, nid = 0;
+						std::uint64_t h = 0;
+						a_s->ReadRecordData(fid);
+						a_s->ReadRecordData(h);
+						if (fid && a_s->ResolveFormID(fid, nid)) {
+							more.push_back(KeyOf(nid, h));
+						}
+					}
+				}
 			}
 		}
 
@@ -791,6 +885,7 @@ namespace Ashan::Inv
 			g_pack.SetRemembered({});
 			g_needs.clear();
 			g_belt = {};
+			for (auto& m : g_beltMore) m.clear();
 			g_pendingFloat.clear();
 			g_arrivals.clear();
 			g_dirty = true;
@@ -798,7 +893,7 @@ namespace Ashan::Inv
 	}
 
 	// ---- co-save, called by the hub (CoSave.cpp) ----
-	bool OwnsRecord(std::uint32_t a_type) { return a_type == kGrid || a_type == kBelt; }
+	bool OwnsRecord(std::uint32_t a_type) { return a_type == kGrid || a_type == kBelt || a_type == kBeltMore; }
 	void Save(SKSE::SerializationInterface* a_s) { SaveImpl(a_s); }
 	void BeginLoad()
 	{
@@ -912,6 +1007,10 @@ namespace Ashan::Inv
 				if (v->quest) {
 					Notify("You cannot drop quest items.");
 					g_pack.Settle(*uid);
+				} else if (Magic::IsBook(v->obj) && Magic::BookId(v->AnyList()) != 0) {
+					// The game may not keep a book's own id on the ground: its pages would be lost (M1).
+					Notify("Take the pages out of a written book before you drop it.");
+					g_pack.Settle(*uid);
 				} else {
 					const int n = v->UnitCount(uid->idx);
 					g_pack.Renumber(uid->key, uid->idx, v->Units());
@@ -945,7 +1044,21 @@ namespace Ashan::Inv
 			const int s = num(1);
 			if (s >= 0 && s < 9) {
 				const auto u = Grid::UnitId::Parse(a_p[2]);
-				g_belt[static_cast<size_t>(s)] = u ? u->key : a_p[2];
+				const auto key = u ? u->key : a_p[2];
+				auto&      slot = g_belt[static_cast<size_t>(s)];
+				auto&      more = g_beltMore[static_cast<size_t>(s)];
+				if (IsScrollKey(key) && IsScrollKey(slot) && slot != key) {
+					// a scroll onto a slot of scrolls joins its group (or leaves it, when already there)
+					const auto it = std::find(more.begin(), more.end(), key);
+					if (it == more.end()) {
+						more.push_back(key);
+					} else {
+						more.erase(it);
+					}
+				} else {
+					slot = key;
+					more.clear();
+				}
 				sound(u ? u->key : a_p[2], Sounds::Event::kBelt);
 				if (u) {
 					g_pack.Settle(*u);
@@ -955,6 +1068,7 @@ namespace Ashan::Inv
 			const int s = num(1);
 			if (s >= 0 && s < 9) {
 				g_belt[static_cast<size_t>(s)].clear();
+				g_beltMore[static_cast<size_t>(s)].clear();
 			}
 		} else if (verb == "beltuse" && a_p.size() > 1) {
 			UseBelt(num(1));
@@ -1002,6 +1116,19 @@ namespace Ashan::Inv
 		}
 		RefreshIfDirty();
 		const auto& key = g_belt[static_cast<size_t>(a_slot)];
+		if (IsScrollKey(key)) {
+			// Scrolls: open the group (or step it); the attack button reads the lit one.
+			std::vector<std::string> ids;
+			auto add = [&](const std::string& k) {
+				if (const auto* sv = FindVar(k); sv && sv->Free() > 0) {
+					ids.push_back(Magic::ScrollIdOf(sv->obj));
+				}
+			};
+			add(key);
+			for (const auto& k : g_beltMore[static_cast<size_t>(a_slot)]) add(k);
+			Magic::SetGroup(a_slot, ids);
+			return;
+		}
 		const auto* v = key.empty() ? nullptr : FindVar(key);
 		if (!v) {
 			return;
@@ -1050,6 +1177,21 @@ namespace Ashan::Inv
 			}
 			Json::Obj o;
 			o.s("k", k).s("n", v->name).s("ic", v->rule.icon).n("c", v->count).b("worn", v->wornL + v->wornR > 0);
+			if (const int sch = Magic::SchoolOf(v->obj); sch >= 0) {
+				o.s("sch", Magic::SchoolName(sch)).s("spell", Magic::ScrollIdOf(v->obj));
+				Json::Arr more;
+				for (const auto& mk : g_beltMore[i]) {
+					const auto* mv = FindVar(mk);
+					const auto* mo = mv ? mv->obj : ObjOfKey(mk);
+					Json::Obj   m;
+					m.s("k", mk).s("n", mv ? mv->name : (mo && mo->GetName() ? mo->GetName() : "")).n("c", mv ? mv->count : 0);
+					if (const int ms = Magic::SchoolOf(mo); ms >= 0) {
+						m.s("sch", Magic::SchoolName(ms)).s("spell", Magic::ScrollIdOf(mo));
+					}
+					more.raw(m.str());
+				}
+				o.raw("more", more.str());
+			}
 			a.raw(o.str());
 		}
 		return a.str();

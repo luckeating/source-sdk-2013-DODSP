@@ -109,7 +109,7 @@ namespace Ashan::Char
 			{ "light", "Light Magic", kMagic, kPersonality, "glowheart", { "Normal light spells", "Expert light spells", "Master light spells", "Grandmaster light spells" }, { false, false, false, false } },
 			{ "dark", "Dark Magic", kMagic, kPersonality, "face", { "Normal dark spells", "Expert dark spells", "Master dark spells", "Grandmaster dark spells" }, { false, false, false, false } },
 			{ "meditation", "Meditation", kMagic, kPersonality, "crystalcross", { "+mana per skill point", "Double the effect", "Triple the effect", "Five times the effect" }, { true, true, true, true } },
-			{ "scholarship", "Scholarship", kMagic, kIntellect, nullptr, { "Copy scrolls into a book", "More pages per book", "One more active page", "Cast from a loose scroll without burning it" }, { false, false, false, false } },
+			{ "scholarship", "Scholarship", kMagic, kIntellect, nullptr, { "Bind scrolls into a book", "More pages per book", "One more active page", "Cast from a loose scroll without burning it" }, { false, false, false, false } },
 			{ "perception", "Perception", kOther, kAccuracy, "eye", { "Chance per skill point to notice traps and treasure", "Double the effect", "Triple the effect", "Always notice" }, { false, false, false, false } },
 			{ "disarm", "Disarm Trap", kOther, kSpeed, "chest", { "Chance per skill point to disarm traps", "Double the effect", "Triple the effect", "Always disarm" }, { false, false, false, false } },
 			{ "lockpicking", "Lockpicking", kOther, kAccuracy, "eyekey", { "Easier locks per skill point", "Double the effect", "Triple the effect", "Five times the effect" }, { true, true, true, true } },
@@ -248,6 +248,7 @@ namespace Ashan::Char
 			float                        radius{ 600.0f };
 			int                          trainsTo{ 0 };
 			std::array<int, kSkillCount> teach{};  // highest rank taught, -1 none
+			bool                         free{ false };  // Free = 1: teaches and trains for nothing (test halls)
 		};
 		std::vector<Hall> g_halls;
 
@@ -389,6 +390,8 @@ namespace Ashan::Char
 							h.radius = std::stof(v);
 						} catch (...) {
 						}
+					} else if (key == "free") {
+						h.free = v == "1" || Lower(v) == "true" || Lower(v) == "yes";
 					} else if (key == "trainsto") {
 						try {
 							h.trainsTo = std::stoi(v);
@@ -485,8 +488,12 @@ namespace Ashan::Char
 		int  Unspent() { return Earned() + g_s.bonusPoints - Spent(); }
 		bool LevelReady() { return g_s.created && g_s.xp >= TotalXP(g_s.level + 1); }
 
+		bool HallIsFree() { return g_hall >= 0 && g_hall < static_cast<int>(g_halls.size()) && g_halls[static_cast<size_t>(g_hall)].free; }
 		int GoldFor(int a_rank)
 		{
+			if (HallIsFree()) {
+				return 0;
+			}
 			const auto& c = Settings::GetCharacter();
 			switch (a_rank) {
 			case 0: return c.learnGold;
@@ -513,6 +520,9 @@ namespace Ashan::Char
 		{
 			auto* p = RE::PlayerCharacter::GetSingleton();
 			auto* g = Gold();
+			if (HallIsFree()) {
+				return p != nullptr;
+			}
 			if (!p || !g || GoldHeld() < a_n) {
 				return false;
 			}
@@ -735,6 +745,8 @@ namespace Ashan::Char
 			t.base[RE::ActorValue::kHealth] = HealthOf(cls, lvl, AB(kEndurance), SkillPts(kBodyBuilding));
 			t.base[RE::ActorValue::kMagicka] = ManaOf(cls, lvl, AB(kIntellect), AB(kPersonality), SkillPts(kMeditation));
 			t.base[RE::ActorValue::kStamina] = StaminaOf(lvl, AB(kEndurance), SkillPts(kAthletics));
+			// Might and Magic VII: mana never comes back by itself - rest, potions and wells refill it (Magic, M4).
+			t.base[RE::ActorValue::kMagickaRate] = 0.0f;
 
 			// Weapons in hand.
 			auto*     right = HandWeapon(a_p, false);
@@ -1497,7 +1509,7 @@ namespace Ashan::Char
 				Answer(false, std::format("{} trains only to level {}. Seek a greater hall.", h.name, h.trainsTo));
 				return;
 			}
-			const int gold = g_s.level * Settings::GetCharacter().trainGoldPerLevel;
+			const int gold = HallIsFree() ? 0 : g_s.level * Settings::GetCharacter().trainGoldPerLevel;
 			if (!Pay(gold)) {
 				Answer(false, std::format("Training to level {} costs {} gold.", g_s.level + 1, gold));
 				return;

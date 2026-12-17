@@ -3,6 +3,7 @@
 #include "Character.h"
 #include "Sounds.h"
 #include "Inventory.h"
+#include "Magic.h"
 #include "Overlay.h"
 #include "UI.h"
 
@@ -43,6 +44,7 @@ namespace Ashan::SelfTest
 		std::map<RE::FormID, int> g_added;      // what the test put in (taken back out at the end)
 		RE::TESForm*              g_baseRight = nullptr;
 		std::string               g_note;       // detail for the current step's PASS/FAIL line
+		std::string               g_carry;      // a note kept across the ticks of one step
 		std::string               g_pageReport;
 		std::string               g_uid;
 		std::pair<int, int>       g_spot{};
@@ -418,13 +420,14 @@ namespace Ashan::SelfTest
 								   }
 								   if (f.size() > 4 && f[1] == "art") {
 									   g_note = std::format("{} of {} line-up pictures load{}", f[2], f[3], f[4].empty() ? "" : " - missing: " + f[4]);
+									   g_carry = g_note;  // the runner clears g_note every tick: the create answer comes ticks later
 									   if (f[2] != f[3] || f[3] == "0") return -1;
 									   g_pageReport.clear();
 									   Overlay::PostScript("window.AshanUI && AshanUI.createCheck();");
 									   return 0;
 								   }
 								   if (f.size() > 4 && f[1] == "create") {
-									   g_note += std::format(", {} of {} screen checks{}", f[2], f[3], f[4].empty() ? "" : " - " + f[4]);
+									   g_note = g_carry + std::format(", {} of {} screen checks{}", f[2], f[3], f[4].empty() ? "" : " - " + f[4]);
 									   return f[2] == f[3] && f[3] != "0" ? 1 : -1;
 								   }
 								   return 0;
@@ -512,6 +515,17 @@ namespace Ashan::SelfTest
 								   Char::Command({ "char", "learn", "fire" });
 								   g_note = Char::LastResult();
 								   return Char::Snap("fire").value == 0 && g_note.starts_with("no:") ? 1 : -1;
+							   } });
+			g_steps.push_back({ "magic: a book is worn, a scroll binds to a page, the page goes in the left hand (M1-M3)", [] {
+								   const auto err = Magic::TestBindAndCast();
+								   g_note = err.empty() ? "Heal bound, active and in the left hand; book and scroll back out" : err;
+								   return err.empty() || err.starts_with("skipped") ? 1 : -1;
+							   } });
+			g_steps.push_back({ "magic: no contradictions (M1-M4)", [] {
+								   if (g_waitCount++ < 30) return 0;
+								   const auto v = Magic::Validate();
+								   g_note = v.empty() ? "no contradictions" : v;
+								   return v.empty() ? 1 : -1;
 							   } });
 			g_steps.push_back({ "character: the ledger is whole (C1-C6)", [] {
 								   if (g_waitCount++ < 30) return 0;

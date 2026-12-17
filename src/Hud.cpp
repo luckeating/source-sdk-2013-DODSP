@@ -3,6 +3,7 @@
 #include "Character.h"
 
 #include "Inventory.h"
+#include "Magic.h"
 #include "Json.h"
 #include "Overlay.h"
 #include "Settings.h"
@@ -195,6 +196,7 @@ namespace Ashan::Hud
 			}
 			o.raw("prompt", prompt).raw("enemy", enemy).raw("ch", CharJson(player));
 			o.raw("eq", Inv::EquippedIconsJson()).raw("belt", Inv::BeltJson()).b("over", Inv::Overfull());
+			Magic::AddHudFields(o);
 			return o.str();
 		}
 	}

@@ -2,10 +2,11 @@
 
 #include "Character.h"
 #include "Inventory.h"
+#include "Magic.h"
 #include "Settings.h"
 
 // One co-save for the whole plugin. SKSE gives a plugin one set of callbacks, so this hub owns them and hands each
-// record to the module that owns its type: the pack (GRID, BELT) and the character (CHR*). A record nobody owns is
+// record to the module that owns its type: the pack (GRID, BELT, BLT2), the character (CHR*) and magic (MAG1). A record nobody owns is
 // skipped (an older or newer build's record), never misread by the wrong module.
 namespace Ashan::CoSave
 {
@@ -27,6 +28,7 @@ namespace Ashan::CoSave
 		{
 			if (Settings::GetUI().enable) {
 				Inv::Save(a_s);
+				Magic::Save(a_s);
 			}
 			if (Settings::GetCharacter().enable) {
 				Char::Save(a_s);
@@ -38,6 +40,7 @@ namespace Ashan::CoSave
 			const bool inv = Settings::GetUI().enable, chr = Settings::GetCharacter().enable;
 			if (inv) {
 				Inv::BeginLoad();
+				Magic::BeginLoad();
 			}
 			if (chr) {
 				Char::BeginLoad();
@@ -47,6 +50,8 @@ namespace Ashan::CoSave
 			while (a_s->GetNextRecordInfo(type, version, length)) {
 				if (inv && Inv::OwnsRecord(type)) {
 					Inv::LoadRecord(a_s, type, version);
+				} else if (inv && Magic::OwnsRecord(type)) {
+					Magic::LoadRecord(a_s, type, version, length);
 				} else if (chr && Char::OwnsRecord(type)) {
 					Char::LoadRecord(a_s, type, version, length);
 				} else if (++unknown <= 8) {
@@ -55,6 +60,7 @@ namespace Ashan::CoSave
 			}
 			if (inv) {
 				Inv::EndLoad();
+				Magic::EndLoad();
 			}
 			if (chr) {
 				Char::EndLoad();
@@ -65,6 +71,7 @@ namespace Ashan::CoSave
 		{
 			if (Settings::GetUI().enable) {
 				Inv::Revert();
+				Magic::Revert();
 			}
 			if (Settings::GetCharacter().enable) {
 				Char::Revert();
