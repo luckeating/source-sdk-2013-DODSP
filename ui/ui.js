@@ -17,6 +17,9 @@
 	function $(id) { return document.getElementById(id); }
 	function el(tag, cls, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; }
 	function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+	// U4: a section is rewritten only when its markup changed. Rewriting identical markup reloads every icon in it
+	// and the screen flickers (0.5.3: each attribute click redrew the whole creation panel twice).
+	function setHTML(e, html) { if (e && e._ash !== html) { e._ash = html; e.innerHTML = html; } }
 	function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 	window.onerror = function (msg, src, line) { send('log|js error ' + msg + ' @' + line); };
 
@@ -154,17 +157,17 @@
 			if (at.world) world = true;
 			ah += '<div class="aplate' + (at.world ? ' world' : '') + '" data-tip="attr:' + a + '"' + (at.world ? ' title="' + (at.world > 0 ? 'Raised' : 'Lowered') + ' by the world: ' + signed(at.world) + '"' : '') + '><span class="an">' + esc(d.attrs[a].name) + '</span><span class="av">' + at.val + '</span><span class="ab ' + cls + '">' + signed(at.bonus) + '</span></div>';
 		}
-		$('cAttrs').innerHTML = ah;
+		setHTML($('cAttrs'), ah);
 		$('cAttrNote').classList.toggle('hidden', !world);
 		var v = c.vit || {};
-		$('cVitals').innerHTML = '<div class="row"><span>Health</span><b>' + v.hp + ' / ' + v.hpm + '</b></div><div class="row"><span>Mana</span><b>' + v.mp + ' / ' + v.mpm + '</b></div><div class="row"><span>Stamina</span><b>' + v.st + ' / ' + v.stm + '</b></div><div class="row"><span>Armour</span><b>' + v.ar + '</b></div>';
+		setHTML($('cVitals'), '<div class="row"><span>Health</span><b>' + v.hp + ' / ' + v.hpm + '</b></div><div class="row"><span>Mana</span><b>' + v.mp + ' / ' + v.mpm + '</b></div><div class="row"><span>Stamina</span><b>' + v.st + ' / ' + v.stm + '</b></div><div class="row"><span>Armour</span><b>' + v.ar + '</b></div>');
 		var r = c.res || {}, rn = [['Fire', 'fire'], ['Frost', 'frost'], ['Shock', 'shock'], ['Magic', 'magic'], ['Poison', 'poison'], ['Disease', 'disease']], rh = '';
 		rn.forEach(function (p) { rh += '<div class="row"><span>' + p[0] + '</span><b>' + (r[p[1]] || 0) + '%</b></div>'; });
-		$('cRes').innerHTML = rh;
+		setHTML($('cRes'), rh);
 		var lists = { weapons: '', armour: '', magic: '', other: '' };
 		for (var i = 0; i < d.skills.length; i++) lists[d.skills[i].group] += skRow(i);
-		$('skWeapons').innerHTML = lists.weapons; $('skArmour').innerHTML = lists.armour;
-		$('skOther').innerHTML = lists.other; $('skMagic').innerHTML = lists.magic;
+		setHTML($('skWeapons'), lists.weapons); setHTML($('skArmour'), lists.armour);
+		setHTML($('skOther'), lists.other); setHTML($('skMagic'), lists.magic);
 	}
 
 	// What this hall could do for the skill right now: 'learn', 'rank' or '' (only offers the player can take: a rank
@@ -248,10 +251,10 @@
 	function updateCard() {
 		var tip = $('skillTip');
 		var ok = S.open && S.tab === 'char' && S.cdefs && S.cst && S.tip;
-		var el = ok ? document.querySelector('[data-tip="' + S.tip + '"]') : null;
+		var el = ok ? tipAnchor() : null;
 		var html = el ? cardHtml(S.tip) : '';
 		if (!html) { tip.classList.add('hidden'); return; }
-		$('skillTipBody').innerHTML = html;
+		setHTML($('skillTipBody'), html);
 		tip.classList.remove('hidden');
 		var r = el.getBoundingClientRect(), pr = $('panel').getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, g = 12, m = 8;
 		var tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -259,6 +262,16 @@
 		else clampTo(tip, r.left + r.width / 2 - tw / 2, r.top - g - th, W, H, m);
 	}
 	function updateSkillTip() { updateCard(); }
+	// The card's anchor is the element under the pointer. A name lookup can find a hidden copy (the sheet keeps its
+	// rows while creation shows, the same skill sits in two lists) and a hidden element measures 0,0: the card then
+	// lands in the top-left corner. After a redraw the old element is gone, so the pointer is asked again.
+	function tipAnchor() {
+		var e = S.tipEl;
+		if (!e || !document.body.contains(e)) e = S.tipEl = closestData(document.elementFromPoint(S.mx, S.my), 'tip');
+		if (!e || e.dataset.tip !== S.tip) return null;
+		var r = e.getBoundingClientRect();
+		return r.width > 0 && r.height > 0 ? e : null;
+	}
 
 	// ---- character creation ----
 	function ccVals() {
@@ -277,7 +290,6 @@
 		if (!cl && S.cdefs && S.cdefs.classes.length) { cl = S.cdefs.classes[0]; S.cc.cls = cl.id; }
 		return cl;
 	}
-	function ccPreview() { var cl = ccClass(); if (cl) send('char|preview|' + cl.id + '|' + ccVals().join(',')); }
 	function heroSrc(cl, n) { return '../art/classes/' + cl.id + '/' + n + '.png'; }
 	// The line-up: the front hero in the middle, the other two behind and to the sides. Each picture is fitted into its
 	// box (height and width), so a wide hero never hides the two behind him.
@@ -313,19 +325,22 @@
 			mh += '<div class="crMed' + (c.id === cl.id ? ' on' : '') + '" data-cc-class="' + c.id + '" data-tip="class:' + c.id + '"><div class="ring">' +
 				(c.emblem ? '<img src="../art/skills/' + c.emblem + '_on.png" alt="">' : '') + '</div><span>' + esc(c.name) + '</span></div>';
 		});
-		$('crClasses').innerHTML = mh + '<span class="crArrow" data-act="nextclass">\u203a</span>';
+		setHTML($('crClasses'), mh + '<span class="crArrow" data-act="nextclass">\u203a</span>');
 		// right: steps, numbers, Grandmaster list, attributes, skills
-		$('crSteps').innerHTML = CREATE_STEPS.map(function (st, i) { return '<span class="' + (st.id === 'calling' ? 'on' : '') + '">' + (i + 1) + ' \u00b7 ' + esc(st.name) + '</span>'; }).join('');
-		var pv = S.cc.preview && S.cc.preview.cls === cl.id ? S.cc.preview : null, dash = '\u2013';
+		setHTML($('crSteps'), CREATE_STEPS.map(function (st, i) { return '<span class="' + (st.id === 'calling' ? 'on' : '') + '">' + (i + 1) + ' \u00b7 ' + esc(st.name) + '</span>'; }).join(''));
+		// The numbers come from the plugin (one owner for the formulas). The last answer stays on screen until the next
+		// one lands a frame later, so they never blank out between clicks.
+		var pv = S.cc.preview, dash = '\u2013', pkey = cl.id + '|' + ccVals().join(',');
+		if (S.cc.asked !== pkey) { S.cc.asked = pkey; send('char|preview|' + pkey); }
 		var start = cl.start.map(function (id) { return skDef(skIdx(id)).name; }).join(', ');
-		$('crNums').innerHTML =
+		setHTML($('crNums'),
 			'<div><div class="lbl">Health</div><div class="big hp">' + (pv ? fmt(pv.hp) : dash) + '</div><div class="sub">' + (pv ? '+' + fmt(Math.round(pv.hpLvl)) + ' a level' : '') + '</div></div>' +
 			'<div><div class="lbl">Mana</div><div class="big mp">' + (cl.manaStat ? (pv ? fmt(pv.mp) : dash) : 'None') + '</div><div class="sub">' + (cl.manaStat && pv ? '+' + fmt(Math.round(pv.mpLvl)) + ' a level, from ' + esc(cl.manaStat) : '') + '</div></div>' +
 			'<div><div class="lbl">Stamina</div><div class="big st">' + (pv ? fmt(pv.st) : dash) + '</div><div class="sub">' + (pv ? '+' + fmt(Math.round(pv.stLvl)) + ' a level' : '') + '</div></div>' +
-			'<div><div class="lbl">Starts with</div><div style="font-size:16px;margin-top:5px">' + esc(start) + '</div></div>';
+			'<div><div class="lbl">Starts with</div><div style="font-size:16px;margin-top:5px">' + esc(start) + '</div></div>');
 		var gm = '';
 		for (var i = 0; i < cl.ceil.length; i++) if (cl.ceil[i] === 3) gm += '<span class="gmchip" data-tip="skill:' + skDef(i).id + '">' + esc(skDef(i).name) + '</span>';
-		$('crGM').innerHTML = '<span class="crLbl">Can reach Grandmaster in</span><div class="chips">' + gm + '</div>';
+		setHTML($('crGM'), '<span class="crLbl">Can reach Grandmaster in</span><div class="chips">' + gm + '</div>');
 		var v = ccVals(), left = ccLeft(), ah = '';
 		for (var k = 0; k < d.attrs.length; k++) {
 			var at = d.attrs[k], b = bonusOf(v[k]), pctv = Math.max(0, Math.min(1, (v[k] - at.min) / Math.max(1, at.max - at.min)));
@@ -333,7 +348,7 @@
 				'<span class="av">' + v[k] + '</span><span class="ab ' + (b > 0 ? 'up' : b < 0 ? 'down' : '') + '">' + signed(b) + '</span>' +
 				'<span class="pmb' + (v[k] > at.min ? '' : ' off') + '" data-cc-attr="' + k + '" data-d="-1">\u2212</span><span class="pmb' + (v[k] < at.max && left > 0 ? '' : ' off') + '" data-cc-attr="' + k + '" data-d="1">+</span></div>';
 		}
-		$('crAttrs').innerHTML = ah;
+		setHTML($('crAttrs'), ah);
 		$('crLeft').textContent = left;
 		$('crSeal').classList.toggle('done', left === 0);
 		var sh = '';
@@ -343,13 +358,12 @@
 			var on = S.cc.picks.indexOf(d.skills[j].id) >= 0;
 			sh += '<span class="ccsk' + (on ? ' on' : '') + '" data-cc-skill="' + d.skills[j].id + '" data-tip="skill:' + d.skills[j].id + '">' + icoHtml(d.skills[j], on, '') + esc(d.skills[j].name) + '</span>';
 		}
-		$('crSkills').innerHTML = sh;
+		setHTML($('crSkills'), sh);
 		$('crSkillHead').textContent = 'Two more skills \u00b7 ' + S.cc.picks.length + ' of ' + d.extraSkills;
 		var need = d.extraSkills - S.cc.picks.length;
 		var why = left !== 0 ? 'Spend all ' + d.budget + ' points (' + left + ' left).' : need > 0 ? 'Choose ' + need + ' more skill' + (need === 1 ? '' : 's') + '.' : '';
 		$('crWhy').textContent = why || 'Ready.';
 		$('crBegin').classList.toggle('off', !!why);
-		if (!pv) ccPreview();
 	}
 	function ccClick(t) {
 		var c = closestData(t, 'ccClass'), a = closestData(t, 'ccAttr'), k = closestData(t, 'ccSkill'), act = closestData(t, 'act');
@@ -357,14 +371,13 @@
 			var l = S.cdefs.classes, i = 0;
 			for (var n = 0; n < l.length; n++) if (l[n].id === S.cc.cls) i = n;
 			i = (i + (act.dataset.act === 'nextclass' ? 1 : l.length - 1)) % l.length;
-			S.cc.cls = l[i].id; S.cc.picks = []; S.cc.preview = null;
+			S.cc.cls = l[i].id; S.cc.picks = [];
 		} else if (c) {
-			if (S.cc.cls !== c.dataset.ccClass) { S.cc.cls = c.dataset.ccClass; S.cc.picks = []; S.cc.preview = null; }
+			if (S.cc.cls !== c.dataset.ccClass) { S.cc.cls = c.dataset.ccClass; S.cc.picks = []; }
 		} else if (a) {
 			var i2 = +a.dataset.ccAttr, dlt = +a.dataset.d, v = ccVals(), at = S.cdefs.attrs[i2];
 			if (dlt > 0 && v[i2] < at.max && ccLeft() > 0) v[i2]++;
 			if (dlt < 0 && v[i2] > at.min) v[i2]--;
-			S.cc.preview = null;
 		} else if (k) {
 			var id = k.dataset.ccSkill, p = S.cc.picks.indexOf(id);
 			if (p >= 0) S.cc.picks.splice(p, 1); else if (S.cc.picks.length < S.cdefs.extraSkills) S.cc.picks.push(id);
@@ -425,7 +438,7 @@
 		for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
 		setHover('');
 		updateTooltip(true);
-		S.skHover = ''; S.tip = '';
+		S.skHover = ''; S.tip = ''; S.tipEl = null;
 		if (t === 'char') renderCharPage(); else { $('skillTip').classList.add('hidden'); $('crArt').classList.add('hidden'); }
 	}
 
@@ -584,8 +597,8 @@
 		var key = S.hover + '|' + showWorn + '|' + (S.inv.seq || 0);
 		if (!force && key === T.key) return;
 		T.key = key;
-		$('tipBody').innerHTML = tipHtml(it, cmp);
-		if (showWorn) $('tipWornBody').innerHTML = tipHtml(cmp.worn, null);
+		setHTML($('tipBody'), tipHtml(it, cmp));
+		if (showWorn) setHTML($('tipWornBody'), tipHtml(cmp.worn, null));
 		tip.classList.remove('hidden');
 		wt.classList.toggle('hidden', !showWorn);
 		var src = document.querySelector('[data-u="' + S.hover.replace(/"/g, '\\"') + '"]');
@@ -689,8 +702,8 @@
 				var old = document.querySelector('.sk.sel'); if (old) old.classList.remove('sel');
 				S.skHover = id; if (sr && id) sr.classList.add('sel');
 			}
-			var te = closestData(t, 'tip'), key = te ? te.dataset.tip : '';
-			if (key !== S.tip) { S.tip = key; updateCard(); }
+			var te = closestData(t, 'tip');
+			if (te !== S.tipEl) { S.tipEl = te; S.tip = te ? te.dataset.tip : ''; updateCard(); }
 		}
 		updateHeld(); updateGhost(); updateTooltip();
 	}
@@ -758,7 +771,7 @@
 			$('cursor').classList.toggle('hidden', !o);
 			S.shift = false;
 			if (o) setTab('pack');
-			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; S.tip = ''; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
+			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; S.tip = ''; S.tipEl = null; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
 		},
@@ -770,6 +783,41 @@
 		charState: function (c) { S.cst = c; if (S.tab === 'char') renderCharPage(); },
 		charMsg: function (text, ok) { charMsg(text, ok); },
 		charPreview: function (p) { S.cc.preview = p; if (S.tab === 'char' && S.cst && !S.cst.created) renderCreate(); },
+		// Self-test of the creation screen: (1) a point spent and taken back rewrites only what changed (the
+		// medallions, skill chips and line-up stay the same elements, the numbers never blank); (2) every card
+		// opens beside the thing it describes. Answers "test|create|<ok>|<total>|<first failure>|".
+		createCheck: function () {
+			var fails = [], total = 0;
+			function chk(c, what) { total++; if (!c && fails.length < 3) fails.push(what); }
+			var med = $('crClasses').querySelector('.crMed'), chip = $('crSkills').firstChild, hero = $('crF');
+			var plus = document.querySelector('#crAttrs .pmb[data-d="1"]:not(.off)'), minus;
+			chk(!!plus, 'no + button');
+			if (plus) {
+				ccClick(plus);
+				chk($('crNums').textContent.indexOf('\u2013') < 0, 'numbers blanked after a point');
+				chk($('crClasses').querySelector('.crMed') === med, 'medallions redrawn by a point');
+				chk($('crSkills').firstChild === chip, 'skill chips redrawn by a point');
+				chk($('crF') === hero, 'line-up redrawn by a point');
+				minus = document.querySelector('#crAttrs .crAttr:first-child .pmb[data-d="-1"]');
+				if (minus) ccClick(minus);
+			}
+			var keep = { mx: S.mx, my: S.my, tip: S.tip, el: S.tipEl }, W = window.innerWidth, H = window.innerHeight;
+			var all = document.querySelectorAll('#cCreate [data-tip], #crArt [data-tip]');
+			for (var i = 0; i < all.length; i++) {
+				var e = all[i], r = e.getBoundingClientRect();
+				if (r.width <= 0 || r.height <= 0) continue;
+				var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+				if (cx < 0 || cy < 0 || cx >= W || cy >= H || closestData(document.elementFromPoint(cx, cy), 'tip') !== e) continue;  // scrolled away or covered
+				S.mx = cx; S.my = cy; S.tipEl = null; S.tip = e.dataset.tip; updateCard();
+				var tp = $('skillTip'), q = tp.getBoundingClientRect(), key = e.dataset.tip;
+				if (tp.classList.contains('hidden')) { chk(false, key + ' shows no card'); continue; }
+				var beside = q.right <= r.left + 1 && q.top <= cy && q.bottom >= cy;
+				var above = q.bottom <= r.top + 1 && q.left <= cx && q.right >= cx;
+				chk(beside || above, key + ' card at ' + Math.round(q.left) + ',' + Math.round(q.top));
+			}
+			S.mx = keep.mx; S.my = keep.my; S.tip = keep.tip; S.tipEl = keep.el; updateCard();
+			send('test|create|' + (total - fails.length) + '|' + total + '|' + fails.join('; ') + '|');
+		},
 		// UI autopilot: load every class's line-up and report "test|art|<loaded>|<total>|<missing,...>|".
 		artCheck: function () {
 			var list = [];

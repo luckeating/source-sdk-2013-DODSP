@@ -389,7 +389,7 @@ namespace Ashan::SelfTest
 								   return !P()->IsOverEncumbered() && Inv::WouldAcceptPickup(F(kPotion), 1) && Invariants() ? 1 : -1;
 							   } });
 			// ---- the character (0.5.0). The real character is put aside for these steps and comes back in Finish. ----
-			g_steps.push_back({ "creation: the screen shows, and every class's line-up art loads", [] {
+			g_steps.push_back({ "creation: the screen shows, line-up art loads, a point redraws only what changed, every card sits by its item", [] {
 								   if (g_waitCount++ == 0) {
 									   Char::TestBackup();  // a fresh, uncreated character: the creation screen
 									   g_pageReport.clear();
@@ -418,6 +418,13 @@ namespace Ashan::SelfTest
 								   }
 								   if (f.size() > 4 && f[1] == "art") {
 									   g_note = std::format("{} of {} line-up pictures load{}", f[2], f[3], f[4].empty() ? "" : " - missing: " + f[4]);
+									   if (f[2] != f[3] || f[3] == "0") return -1;
+									   g_pageReport.clear();
+									   Overlay::PostScript("window.AshanUI && AshanUI.createCheck();");
+									   return 0;
+								   }
+								   if (f.size() > 4 && f[1] == "create") {
+									   g_note += std::format(", {} of {} screen checks{}", f[2], f[3], f[4].empty() ? "" : " - " + f[4]);
 									   return f[2] == f[3] && f[3] != "0" ? 1 : -1;
 								   }
 								   return 0;

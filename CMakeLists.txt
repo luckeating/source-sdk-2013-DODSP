@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(AshanCore VERSION 0.5.3 LANGUAGES CXX)
+project(AshanCore VERSION 0.5.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

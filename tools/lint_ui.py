@@ -8,6 +8,11 @@ U2: every image background must say no-repeat in the same rule (CSS) or the same
     (build #45 + frame fix: a cross through every empty equipment slot).
 U3: every element the page script looks up by id ($('x')) exists in index.html (or is made by the script).
     A missing one throws in the middle of a render and the rest of the screen stops updating.
+U4: a section's markup is written through setHTML, never "$('x').innerHTML = ..." directly. setHTML skips
+    identical markup; a direct write reloads every icon in the section and the screen flickers
+    (0.5.3: each attribute click redrew the creation panel twice).
+U5: the hover card never finds its anchor by a name lookup (querySelector('[data-tip=...')): a hidden copy
+    measures 0,0 and the card lands top-left (0.5.3). It anchors to the element under the pointer.
 """
 import os, re, sys
 
@@ -33,6 +38,15 @@ for dirpath, _, files in os.walk(root):
             for n, line in enumerate(open(path, encoding='utf-8'), 1):
                 if re.search(r'\.style\.background\s*=.*url\(', line) and 'no-repeat' not in line:
                     bad.append('%s:%d: U2 image background without no-repeat: %s' % (os.path.relpath(path, root), n, line.strip()))
+for dirpath, _, files in os.walk(root):
+    for f in files:
+        if not f.endswith('.js'): continue
+        path = os.path.join(dirpath, f)
+        for n, line in enumerate(open(path, encoding='utf-8'), 1):
+            if re.search(r"\$\('[^']+'\)\.innerHTML\s*=(?!=)", line):
+                bad.append('%s:%d: U4 write markup through setHTML: %s' % (os.path.relpath(path, root), n, line.strip()))
+            if re.search(r"querySelector(All)?\(\s*'\[data-tip=\"'", line):
+                bad.append('%s:%d: U5 card anchor by name lookup: %s' % (os.path.relpath(path, root), n, line.strip()))
 js_p, html_p = os.path.join(root, 'ui.js'), os.path.join(root, 'index.html')
 if os.path.exists(js_p) and os.path.exists(html_p):
     js, html = open(js_p, encoding='utf-8').read(), open(html_p, encoding='utf-8').read()
