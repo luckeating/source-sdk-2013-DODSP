@@ -18,7 +18,8 @@
 
 // See Magic.h for the rules and the invariants. One owner per fact:
 //   spell numbers and texts  -> AshanCore_Spells.ini (g_defs)
-//   which pages a book holds -> g_books (co-save MAG1); a book's identity is its ExtraUniqueID number
+//   which pages a book holds -> g_books (co-save MAG1); a book's identity is a number we keep in its ExtraHealth
+//   (not ExtraUniqueID: the game renumbers those itself - build 68 stamped 16385 and the pack read back 1)
 //   which book is worn       -> g_worn (co-save)
 //   which page is active     -> g_books[worn].active + g_slot (co-save)
 //   what the left hand holds -> Equip(), and only Equip()
@@ -29,6 +30,7 @@ namespace Ashan::Magic
 		constexpr std::uint32_t kRecord = 'MAG1';
 		constexpr std::uint32_t kVersion = 1;
 		constexpr float         kUnits = 69.99124f;  // game units per havok unit
+		constexpr float         kIdBase = 2.0f;      // a book's number is stored as health 2 + number (B1)
 		const char*             kSchools[7] = { "Fire", "Water", "Earth", "Air", "Prime", "Light", "Dark" };
 		const char*             kSkillIds[7] = { "fire", "water", "earth", "air", "prime", "light", "dark" };
 		const char*             kRankNames[4] = { "Novice", "Expert", "Master", "Grandmaster" };
@@ -300,7 +302,9 @@ namespace Ashan::Magic
 			const auto it = inv.find(a_obj);
 			return it == inv.end() ? 0 : it->second.first;
 		}
-		// Gives a fresh book (uid 0) an identity: moves one off the stack with an ExtraUniqueID of its own.
+		// Gives a fresh book (uid 0) an identity: moves one off the stack with an ExtraHealth carrying the number.
+		// Health means nothing on a MISC item and the game keeps it as it is (tempered gear keeps it through drops,
+		// containers and saves); ExtraUniqueID it renumbers itself.
 		std::uint16_t Stamp(RE::TESBoundObject* a_obj)
 		{
 			auto* p = Player();
@@ -308,7 +312,7 @@ namespace Ashan::Magic
 			const auto uid = NextUid();
 			p->RemoveItem(a_obj, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 			auto* x = new RE::ExtraDataList();
-			x->Add(new RE::ExtraUniqueID(a_obj->GetFormID(), uid));
+			x->Add(new RE::ExtraHealth(kIdBase + static_cast<float>(uid)));
 			p->AddObjectToContainer(a_obj, x, 1, nullptr);
 			Book b;
 			b.base = a_obj->GetFormID();
@@ -980,8 +984,9 @@ namespace Ashan::Magic
 	std::uint16_t BookId(const RE::ExtraDataList* a_x)
 	{
 		if (!a_x) return 0;
-		auto* u = a_x->GetByType<RE::ExtraUniqueID>();
-		return u ? u->uniqueID : 0;
+		auto* h = a_x->GetByType<RE::ExtraHealth>();
+		if (!h || h->health < kIdBase + 0.5f) return 0;
+		return static_cast<std::uint16_t>(std::lround(h->health - kIdBase));
 	}
 	bool IsWornBook(const RE::TESBoundObject* a_obj, const RE::ExtraDataList* a_x)
 	{
@@ -1020,9 +1025,19 @@ namespace Ashan::Magic
 			auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(Hex("0x" + a_p[2]));
 			if (!obj || !IsBook(obj)) return;
 			std::uint16_t uid = a_p.size() > 3 ? static_cast<std::uint16_t>(std::atoi(a_p[3].c_str())) : 0;
+			// B1: forget empty records of books no longer carried (build 68 left one per failed wear)
+			std::erase_if(g_books, [](const Book& b) {
+				return std::all_of(b.pages.begin(), b.pages.end(), [](const std::string& pg) { return pg.empty(); }) && !ListOf(b.base, b.uid);
+			});
 			if (uid == 0 || !FindBook(obj->GetFormID(), uid)) {
 				if (CountOf(obj) <= 0) return;
 				uid = Stamp(obj);
+			}
+			if (!ListOf(obj->GetFormID(), uid)) {
+				// B1: the number must read back from the pack, or the book would be worn by no item at all
+				SKSE::log::warn("INVARIANT B1 broken: book {:08X} number {} does not read back from the pack - not worn", obj->GetFormID(), uid);
+				std::erase_if(g_books, [&](const Book& b) { return b.base == obj->GetFormID() && b.uid == uid; });
+				return msg("That book could not be marked as yours (see AshanCore.log).");
 			}
 			g_wornBase = obj->GetFormID();
 			g_wornUid = uid;
@@ -1246,6 +1261,15 @@ namespace Ashan::Magic
 		if (auto* ui = RE::UI::GetSingleton(); cal && ui && !ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) g_lastGameHours = cal->GetHoursPassed();
 
 		// M4: the character owns MagickaRate (0); this is only the watchdog side, in Validate().
+		// B1: the worn book must still be carried (sold, stored or taken: it comes off, its pages stay with it)
+		static int bookCheck = 0;
+		if (g_wornBase && ++bookCheck % 30 == 0 && !ListOf(g_wornBase, g_wornUid)) {
+			SKSE::log::info("magic: the worn book {:08X}:{} is no longer carried - taken off", g_wornBase, g_wornUid);
+			g_wornBase = 0;
+			g_wornUid = 0;
+			g_equipWanted = true;
+			g_dirty = true;
+		}
 		if (g_equipWanted) Equip();
 		if (g_dirty) PushBook();
 
@@ -1557,6 +1581,7 @@ namespace Ashan::Magic
 			if (static_cast<int>(b.pages.size()) > Capacity(b.base) + g_extraExpert) out += std::format("M1 book {:X}:{} holds {} pages; ", b.base, b.uid, b.pages.size());
 			for (auto& pg : b.pages) if (!pg.empty() && !DefById(pg)) out += std::format("M1 unknown page '{}'; ", pg);
 		}
+		if (g_wornBase && !ListOf(g_wornBase, g_wornUid)) out += std::format("B1 the worn book {:08X}:{} is not in the pack; ", g_wornBase, g_wornUid);
 		if (auto* b = Worn()) {
 			std::set<int> seen;
 			for (int i : b->active) {

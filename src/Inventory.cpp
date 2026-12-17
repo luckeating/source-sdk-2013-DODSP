@@ -109,13 +109,7 @@ namespace Ashan::Inv
 				h = Fnv(h ^ 5, &s, sizeof(s));
 				any = true;
 			}
-			// A spell book is its own variant: its pages belong to that one book (Magic, M1). Only books: other items
-			// keep stacking whatever unique id the game gives them.
-			if (auto* e = a_x->GetByType<RE::ExtraUniqueID>(); e && e->uniqueID && Magic::IsBook(RE::TESForm::LookupByID<RE::TESBoundObject>(e->baseID))) {
-				const auto id = e->uniqueID;
-				h = Fnv(h ^ 6, &id, sizeof(id));
-				any = true;
-			}
+			// A spell book is its own variant through its ExtraHealth (Magic's book number, hashed above as health).
 			if (a_quest && a_x->HasType(RE::ExtraDataType::kAliasInstanceArray)) {
 				*a_quest = true;
 			}

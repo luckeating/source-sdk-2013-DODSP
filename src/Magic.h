@@ -12,6 +12,7 @@
 //
 // Invariants (the Watchdog logs "INVARIANT Mx"; every fix names the one it protects):
 //   M0  every spell AshanCore_Spells.ini names has its spell and scroll in Ashan_Magic.esp (loaded but empty = a failure)
+//   B1  a worn book's number reads back from an item in the pack (Magic stores it in the item's ExtraHealth)
 //   M1  a book holds no more pages than its capacity, and every page is a known spell or empty
 //   M2  an active page is a page of the worn book that the player can cast now (rank), with no repeats
 //   M3  the left hand holds the current active page's spell, or nothing when there is none (one owner: Magic)
