@@ -1425,6 +1425,10 @@ namespace Ashan::Char
 				return;
 			}
 			const int cost = V(s) + 1;
+			if (Unspent() < cost && HallIsFree()) {
+				// a test hall (Free = 1) gives the points it takes, as world points (the ledger stays whole, C3)
+				g_s.bonusPoints += cost - Unspent();
+			}
 			if (Unspent() < cost) {
 				Answer(false, std::format("{} {} costs {} points; you have {}.", kSkills[s].name, V(s) + 1, cost, Unspent()));
 				return;

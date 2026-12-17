@@ -64,6 +64,8 @@ namespace Ashan::Magic
 		int  g_activeBase = 2, g_activeMaster = 3, g_extraExpert = 2, g_scrollSkill = 5;
 		float g_restFull = 8.0f, g_groupSecs = 2.5f;
 		bool g_ready = false;
+		bool g_pluginLoaded = false;  // Ashan_Magic.esp is in the load order
+		int  g_skipped = 0;           // spells the file names that the plugin does not have (M0)
 
 		std::string Trim(std::string s)
 		{
@@ -108,6 +110,15 @@ namespace Ashan::Magic
 			return 0;
 		}
 
+		// A form of our plugin by its own id. Not TESDataHandler::LookupForm<T>: that one tests T::FORMTYPE, and an
+		// abstract type (TESBoundObject) has none, so every scroll came back null (build 67: "0 spells").
+		template <class T>
+		T* Find(RE::TESDataHandler* a_dh, std::uint32_t a_id, const std::string& a_plugin)
+		{
+			auto* f = a_dh ? a_dh->LookupForm(a_id, a_plugin) : nullptr;
+			return f ? f->As<T>() : nullptr;
+		}
+
 		void ReadDefs()
 		{
 			g_defs.clear();
@@ -143,6 +154,8 @@ namespace Ashan::Magic
 				SKSE::log::warn("magic: {} is not loaded - magic off", plugin);
 				return;
 			}
+			g_pluginLoaded = true;
+			g_skipped = 0;
 			for (auto& [name, kv] : secs) {
 				if (Lower(name) == "general") {
 					for (auto& [k, v] : kv) {
@@ -153,9 +166,9 @@ namespace Ashan::Magic
 						else if (key == "scrollskill") g_scrollSkill = std::atoi(v.c_str());
 						else if (key == "resthoursfull") g_restFull = std::stof(v);
 						else if (key == "groupopenseconds") g_groupSecs = std::stof(v);
-						else if (key == "manawellkeyword") g_wellKw = dh->LookupForm<RE::BGSKeyword>(Hex(v), plugin);
-						else if (key == "thrallfaction") g_thrall = dh->LookupForm<RE::TESFaction>(Hex(v), plugin);
-						else if (key == "iceshardspell") g_shard = dh->LookupForm<RE::SpellItem>(Hex(v), plugin);
+						else if (key == "manawellkeyword") g_wellKw = Find<RE::BGSKeyword>(dh, Hex(v), plugin);
+						else if (key == "thrallfaction") g_thrall = Find<RE::TESFaction>(dh, Hex(v), plugin);
+						else if (key == "iceshardspell") g_shard = Find<RE::SpellItem>(dh, Hex(v), plugin);
 						else if (key == "bookforms") {
 							std::stringstream ss(v);
 							std::string       t;
@@ -179,13 +192,14 @@ namespace Ashan::Magic
 						for (int i = 0; i < 7; ++i) if (Lower(v) == Lower(kSchools[i])) d.school = i;
 					} else if (key == "rank") d.rank = RankOf(v);
 					else if (key == "cost") d.cost = std::stof(v);
-					else if (key == "spell") d.spell = dh->LookupForm<RE::SpellItem>(Hex(v), plugin);
-					else if (key == "scroll") d.scroll = dh->LookupForm<RE::TESBoundObject>(Hex(v), plugin);
+					else if (key == "spell") d.spell = Find<RE::SpellItem>(dh, Hex(v), plugin);
+					else if (key == "scroll") d.scroll = Find<RE::TESBoundObject>(dh, Hex(v), plugin);
 					else if (key.size() == 5 && key.rfind("rank", 0) == 0 && key[4] >= '0' && key[4] <= '3') d.rankText[key[4] - '0'] = v;
 					else d.num[key] = Floats(v);
 				}
 				if (!d.spell || !d.scroll) {
 					SKSE::log::warn("magic: [{}] has no spell or scroll form in {} - skipped", name, plugin);
+					++g_skipped;
 					continue;
 				}
 				g_bySpell[d.spell->GetFormID()] = static_cast<int>(g_defs.size());
@@ -989,7 +1003,12 @@ namespace Ashan::Magic
 	//   mag|active|<page>              make a page active (or not)
 	void Command(const std::vector<std::string>& a_p)
 	{
-		if (!g_ready || a_p.size() < 2) return;
+		if (a_p.size() < 2) return;
+		if (!g_ready) {
+			SKSE::log::warn("magic: '{}' refused - magic is off (no spells loaded)", a_p[1]);
+			return;
+		}
+		SKSE::log::info("magic: {}{}{}", a_p[1], a_p.size() > 2 ? " " + a_p[2] : "", a_p.size() > 3 ? " " + a_p[3] : "");
 		auto*       p = Player();
 		const auto& verb = a_p[1];
 		auto        msg = [](const std::string& t) {
@@ -1060,6 +1079,13 @@ namespace Ashan::Magic
 		}
 		Sanitize();
 		PushBook();
+		if (auto* b = Worn()) {
+			int written = 0;
+			for (auto& pg : b->pages) written += pg.empty() ? 0 : 1;
+			SKSE::log::info("magic: worn {:08X}:{} - {} of {} pages written, {} active", b->base, b->uid, written, b->pages.size(), b->active.size());
+		} else {
+			SKSE::log::info("magic: no book worn");
+		}
 	}
 
 	// ---- input ----
@@ -1208,6 +1234,11 @@ namespace Ashan::Magic
 	// ---- per frame ----
 	void Tick()
 	{
+		static bool told = false;
+		if (!told && g_pluginLoaded && (!g_ready || g_skipped > 0) && Player() && Player()->Is3DLoaded()) {
+			told = true;
+			Notify(std::format("AshanCore: {} spells are missing from Ashan_Magic.esp - see AshanCore.log (M0)", g_skipped));
+		}
 		if (!g_ready) return;
 		auto* p = Player();
 		if (!p || !p->Is3DLoaded()) return;
@@ -1518,6 +1549,8 @@ namespace Ashan::Magic
 	// ---- watchdog ----
 	std::string Validate()
 	{
+		// M0: every spell the file names is in the plugin
+		if (g_pluginLoaded && (!g_ready || g_skipped > 0)) return std::format("M0 {} of the spells file's spells are missing from the plugin; ", g_skipped);
 		if (!g_ready) return "";
 		std::string out;
 		for (auto& b : g_books) {
@@ -1543,7 +1576,11 @@ namespace Ashan::Magic
 
 	std::string TestBindAndCast()
 	{
-		if (!g_ready) return "skipped (Ashan_Magic.esp or AshanCore_Spells.ini not loaded)";
+		if (!g_ready) {
+			// Loaded but empty is a failure, never a skip (build 67 passed its self-test with no spells at all).
+			return g_pluginLoaded ? "Ashan_Magic.esp is loaded but no spell was found (the 'magic:' lines in the log say why)"
+			                      : "skipped (Ashan_Magic.esp is not in the load order)";
+		}
 		// Mechanics only: the self-test's character is a Warrior, so the skill rules are set aside for this step
 		// (they have their own checks: CanCast and Sanitize run the same code in play).
 		auto*       p = Player();
