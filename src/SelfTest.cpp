@@ -389,8 +389,41 @@ namespace Ashan::SelfTest
 								   return !P()->IsOverEncumbered() && Inv::WouldAcceptPickup(F(kPotion), 1) && Invariants() ? 1 : -1;
 							   } });
 			// ---- the character (0.5.0). The real character is put aside for these steps and comes back in Finish. ----
+			g_steps.push_back({ "creation: the screen shows, and every class's line-up art loads", [] {
+								   if (g_waitCount++ == 0) {
+									   Char::TestBackup();  // a fresh, uncreated character: the creation screen
+									   g_pageReport.clear();
+									   Overlay::PostScript("window.AshanUI && (AshanUI.setTab('char'), AshanUI.selfCheck());");
+									   return 0;
+								   }
+								   std::vector<std::string> f;
+								   for (std::size_t a = 0, b; a <= g_pageReport.size(); a = b + 1) {
+									   b = g_pageReport.find('|', a);
+									   if (b == std::string::npos) b = g_pageReport.size();
+									   f.push_back(g_pageReport.substr(a, b - a));
+								   }
+								   if (f.size() > 8 && f[1] == "page") {
+									   if (f[8] != "1") {  // the uncreated state may not have reached the page yet: ask again
+										   if (g_waitCount > 60) {
+											   g_note = "the creation page is not showing";
+											   return -1;
+										   }
+										   g_pageReport.clear();
+										   Overlay::PostScript("window.AshanUI && AshanUI.selfCheck();");
+										   return 0;
+									   }
+									   g_pageReport.clear();
+									   Overlay::PostScript("window.AshanUI && AshanUI.artCheck();");
+									   return 0;
+								   }
+								   if (f.size() > 4 && f[1] == "art") {
+									   g_note = std::format("{} of {} line-up pictures load{}", f[2], f[3], f[4].empty() ? "" : " - missing: " + f[4]);
+									   return f[2] == f[3] && f[3] != "0" ? 1 : -1;
+								   }
+								   return 0;
+							   },
+				8.0f });
 			g_steps.push_back({ "character: a Warrior is created by the rules (C1-C5)", [] {
-								   Char::TestBackup();
 								   const auto err = Char::TestCreate("warrior");
 								   const auto s = Char::Snap("sword");
 								   const auto v = Char::Validate();

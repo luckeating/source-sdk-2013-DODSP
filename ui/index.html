@@ -16,6 +16,13 @@
 	<div id="overPlate" class="hidden">Over-encumbered: your pack is full</div>
 </div>
 
+<div id="crArt" class="hidden">
+	<div class="crGlow"></div><div class="crBeam"></div>
+	<img id="crL" class="crHero back" alt=""><img id="crR" class="crHero back" alt=""><img id="crF" class="crHero front" alt="">
+	<div class="crShade"></div>
+	<div id="crTitle"><div class="crKicker">The calling</div><div id="crName"></div><div id="crEpithet"></div><div id="crDesc"></div></div>
+	<div id="crClasses"></div>
+</div>
 <div id="panel" class="dmpanel hidden">
 	<!-- Engraved band: one panel, several pages. Spells / Journal / Map are placeholders until they are built. -->
 	<div id="tabs">
@@ -66,16 +73,19 @@
 	<!-- Character (0.5.0): Might and Magic VII's sheet in Dark Messiah's colours (Draft F2). Before a character exists the
 	     same page holds character creation. The game owns the character; the page sends char|verb|args. -->
 	<div id="pageChar" class="page hidden">
+		<!-- Character creation (Draft J2): a sequence of steps; today only the calling (class). Name, gender, race and
+		     origin will be steps of their own before it. The hero line-up for the chosen class is #crArt, over the game. -->
 		<div id="cCreate" class="hidden">
-			<div class="ctitle">Create your character</div>
-			<div class="cstep">1 · Class</div>
-			<div id="ccClasses"></div>
-			<div id="ccClassInfo"></div>
-			<div class="cstep">2 · Attributes <span id="ccLeft"></span></div>
-			<div id="ccAttrs"></div>
-			<div class="cstep">3 · Two more skills <span id="ccPicked"></span></div>
-			<div id="ccSkills"></div>
-			<div id="ccGo"><button type="button" class="cbtn" data-act="create">Begin</button><span id="ccWhy"></span></div>
+			<div id="crSteps"></div>
+			<div id="crNums"></div>
+			<div id="crGM"></div>
+			<div class="crRule"></div>
+			<div class="crHead"><span class="ctitle">Attributes</span><div id="crSeal" data-tip="points"><b id="crLeft">50</b><span>points left</span></div></div>
+			<div id="crAttrs"></div>
+			<div class="crRule"></div>
+			<div class="crHead"><span class="ctitle" id="crSkillHead">Two more skills</span></div>
+			<div id="crSkills"></div>
+			<div id="crGo"><button type="button" class="cbtn" data-act="create" id="crBegin">Begin</button><span id="crWhy"></span></div>
 		</div>
 		<div id="cSheet" class="hidden">
 			<div id="cHead">

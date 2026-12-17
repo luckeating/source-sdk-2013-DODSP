@@ -7,7 +7,7 @@
 	var BELT_X0 = 25, BELT_DX = 47.8;          // belt slot positions in the 480 px belt art
 	var S = { cfg: { gridW: 13, gridH: 7, tipDelay: 150, cmpDelay: 800 }, open: false, inv: null, hud: null, mx: -100, my: -100,
 		down: null, hover: '', heldLocal: null, tab: 'pack', shift: false,
-		cdefs: null, cst: null, cc: { cls: '', vals: null, picks: [] }, skHover: '', msgTimer: 0 };
+		cdefs: null, cst: null, cc: { cls: '', vals: null, picks: [], preview: null }, skHover: '', tip: '', msgTimer: 0 };
 	// Item box timing: T.vis = box showing, T.since = when the pointer reached this item, T.warmUntil = a short grace
 	// after leaving an item so moving across gaps does not restart the delay.
 	var T = { vis: false, since: 0, warmUntil: 0, timer: 0, key: '' };
@@ -118,11 +118,12 @@
 
 	function renderCharPage() {
 		if (!S.cdefs) return;
-		var created = !!(S.cst && S.cst.created);
-		$('cCreate').classList.toggle('hidden', created);
+		var created = !!(S.cst && S.cst.created), creating = !!(S.cst && !created);
+		$('cCreate').classList.toggle('hidden', !creating);
 		$('cSheet').classList.toggle('hidden', !created);
-		if (created) renderSheet(); else renderCreate();
-		updateSkillTip();
+		$('crArt').classList.toggle('hidden', !(creating && S.tab === 'char'));
+		if (created) renderSheet(); else if (creating) renderCreate();
+		updateCard();
 	}
 
 	function renderSheet() {
@@ -151,7 +152,7 @@
 		for (var a = 0; a < c.attrs.length; a++) {
 			var at = c.attrs[a], cls = at.bonus > 0 ? 'up' : at.bonus < 0 ? 'down' : '';
 			if (at.world) world = true;
-			ah += '<div class="aplate' + (at.world ? ' world' : '') + '"' + (at.world ? ' title="' + (at.world > 0 ? 'Raised' : 'Lowered') + ' by the world: ' + signed(at.world) + '"' : '') + '><span class="an">' + esc(d.attrs[a].name) + '</span><span class="av">' + at.val + '</span><span class="ab ' + cls + '">' + signed(at.bonus) + '</span></div>';
+			ah += '<div class="aplate' + (at.world ? ' world' : '') + '" data-tip="attr:' + a + '"' + (at.world ? ' title="' + (at.world > 0 ? 'Raised' : 'Lowered') + ' by the world: ' + signed(at.world) + '"' : '') + '><span class="an">' + esc(d.attrs[a].name) + '</span><span class="av">' + at.val + '</span><span class="ab ' + cls + '">' + signed(at.bonus) + '</span></div>';
 		}
 		$('cAttrs').innerHTML = ah;
 		$('cAttrNote').classList.toggle('hidden', !world);
@@ -184,42 +185,80 @@
 		for (var k = 0; k < 4; k++) pips += '<i class="pip' + (learned && k <= sk.r ? ' on' + (k === 3 ? ' gm' : '') : k <= sk.c ? ' can' : '') + '"></i>';
 		var cost = sk.v + 1;
 		var raise = learned ? '<span class="raise' + (S.cst.pts < cost ? ' off' : '') + '" data-act="raise" data-skill="' + d.id + '">+' + cost + '</span>' : '<span class="raise none"></span>';
-		return '<div class="' + cls + '" data-skill="' + d.id + '">' + icoHtml(d, learned) + '<span class="nm">' + esc(d.name) + '</span><span class="pips">' + pips + '</span><span class="val">' + (learned ? sk.v : '') + '</span>' + raise + '</div>';
+		return '<div class="' + cls + '" data-skill="' + d.id + '" data-tip="skill:' + d.id + '">' + icoHtml(d, learned) + '<span class="nm">' + esc(d.name) + '</span><span class="pips">' + pips + '</span><span class="val">' + (learned ? sk.v : '') + '</span>' + raise + '</div>';
 	}
 
-	function skillTipHtml(i) {
-		var d = skDef(i), sk = S.cst.skills[i], learned = sk.v > 0;
-		var sub = learned ? 'Skill ' + sk.v + ' · ' + RANKS[sk.r] + ' · ' + d.attr : sk.c < 0 ? 'Your class cannot learn this' : 'Untrained · ' + d.attr;
+	// A skill's state for its card: on the sheet the character's; on the creation page what the chosen class would have.
+	function skillCtx(i) {
+		if (S.cst && S.cst.created) return S.cst.skills[i];
+		var cl = classById(S.cc.cls), id = skDef(i).id;
+		var have = !!(cl && (cl.start.indexOf(id) >= 0 || S.cc.picks.indexOf(id) >= 0));
+		return { v: have ? 1 : 0, r: have ? 0 : -1, c: cl ? cl.ceil[i] : -1, now: '' };
+	}
+	function skillCardHtml(i) {
+		var d = skDef(i), sk = skillCtx(i), learned = sk.v > 0, created = !!(S.cst && S.cst.created);
+		var sub = learned ? 'Skill ' + sk.v + ' \u00b7 ' + RANKS[sk.r] : sk.c < 0 ? (created ? 'Your class cannot learn this' : 'This class cannot learn this') : 'Untrained';
+		if (sk.c >= 0) sub += ' \u00b7 up to ' + RANKS[sk.c];
 		var h = '<div class="st-head">' + icoHtml(d, learned, '') + '<div><div class="st-name">' + esc(d.name) + '</div><div class="st-sub">' + sub + '</div></div></div>';
+		h += '<div class="st-desc">' + esc(d.desc || '') + '</div>';
+		if (sk.now) h += '<div class="st-now">Now: <b>' + esc(sk.now) + '</b></div>';
 		for (var k = 0; k < 4; k++) {
 			var done = learned && k <= sk.r, never = k > sk.c;
 			h += '<div class="st-rank' + (done ? ' done' : '') + (never ? ' never' : '') + (k === 3 ? ' gm' : '') + '"><div class="st-mark"><i></i></div><div><span class="st-rn">' + RANKS[k] + '</span>' + (d.live[k] ? '' : '<span class="st-later">later</span>') + '<br><span class="st-eff">' + esc(d.eff[k]) + '</span></div></div>';
 		}
 		if (sk.c < 0) {
 			var who = [];
-			S.cdefs.classes.forEach(function (cl) { if (cl.ceil[i] >= 0) who.push(cl.name); });
+			S.cdefs.classes.forEach(function (cl) { if (cl.ceil[i] >= 0) who.push(cl.name + ' (' + RANKS[cl.ceil[i]] + ')'); });
 			h += '<div class="st-act no">' + (who.length ? 'Taught to: ' + esc(who.join(', ')) : 'No class learns this yet') + '</div>';
-		} else {
+		} else if (created) {
 			var off = hallOffer(i), gold = S.cdefs.gold;
-			if (off === 'learn') h += '<div class="st-act">Right-click to learn it here · ' + fmt(gold[0]) + ' gold</div>';
-			else if (off === 'rank') h += '<div class="st-act">Right-click to learn ' + RANKS[sk.r + 1] + ' here · ' + fmt(gold[sk.r + 1]) + ' gold</div>';
+			if (off === 'learn') h += '<div class="st-act">Right-click to learn it here \u00b7 ' + fmt(gold[0]) + ' gold</div>';
+			else if (off === 'rank') h += '<div class="st-act">Right-click to learn ' + RANKS[sk.r + 1] + ' here \u00b7 ' + fmt(gold[sk.r + 1]) + ' gold</div>';
 		}
 		return h;
 	}
-
-	function updateSkillTip() {
-		var tip = $('skillTip');
-		var i = S.open && S.tab === 'char' && S.cdefs && S.cst && S.cst.created && S.skHover ? skIdx(S.skHover) : -1;
-		if (i < 0) { tip.classList.add('hidden'); return; }
-		$('skillTipBody').innerHTML = skillTipHtml(i);
-		tip.classList.remove('hidden');
-		var row = document.querySelector('.sk[data-skill="' + S.skHover + '"]');
-		if (!row) { tip.classList.add('hidden'); return; }
-		// Beside the panel, over the game, level with the row: never over the sheet itself.
-		var r = row.getBoundingClientRect(), pr = $('panel').getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, g = 12, m = 8;
-		var tw = tip.offsetWidth, th = tip.offsetHeight, cy = r.top + r.height / 2;
-		clampTo(tip, pr.left - g - tw, cy - th / 2, W, H, m);
+	// An attribute's card: what it does (the game's own words and numbers), and what this value gives.
+	function attrCardHtml(a) {
+		var d = S.cdefs.attrs[a], val = S.cst && S.cst.created ? S.cst.attrs[a].val : ccVals()[a], b = bonusOf(val);
+		var h = '<div class="st-name">' + esc(d.name) + '</div><div class="ic-q">' + esc(d.quip || '') + '</div><div class="ic-b">' + esc(d.desc || '') + '</div>';
+		h += '<div class="st-now">' + esc(d.name) + ' ' + val + ' gives a bonus of <b>' + signed(b) + '</b>. The bonus is ' + esc(S.cdefs.bonusSteps || '') + '.</div>';
+		if (!(S.cst && S.cst.created)) h += '<div class="st-act no">From ' + d.min + ' to ' + d.max + ' here. After that only the world changes it.</div>';
+		return h;
 	}
+	function classCardHtml(id) {
+		var cl = classById(id); if (!cl) return '';
+		var gm = [];
+		for (var i = 0; i < cl.ceil.length; i++) if (cl.ceil[i] === 3) gm.push(skDef(i).name);
+		var h = '<div class="st-name">' + esc(cl.name) + '</div><div class="ic-q">' + esc(cl.epithet || '') + '</div>';
+		h += '<div class="ic-b">' + fmt(Math.round(cl.hpLvl)) + ' health a level' + (cl.manaStat ? ', ' + fmt(Math.round(cl.spLvl)) + ' mana a level from ' + esc(cl.manaStat) : ', no mana') + '.</div>';
+		if (gm.length) h += '<div class="st-now">Grandmaster in: <b>' + esc(gm.join(', ')) + '</b></div>';
+		if (id !== S.cc.cls) h += '<div class="st-act">Click to choose</div>';
+		return h;
+	}
+	function cardHtml(key) {
+		var p = key.split(':');
+		if (p[0] === 'skill') { var i = skIdx(p[1]); return i >= 0 ? skillCardHtml(i) : ''; }
+		if (p[0] === 'attr') return attrCardHtml(+p[1]);
+		if (p[0] === 'class') return classCardHtml(p[1]);
+		if (p[0] === 'points') return '<div class="st-name">Attribute points</div><div class="ic-b">Spend all ' + S.cdefs.budget + ' before you begin. Each attribute can go 2 below where it starts and up to 25. There is no changing them later, except by what you find in the world.</div>';
+		return '';
+	}
+	// One card for every hover on the Character tab: beside the panel when the thing is in the panel, above it when it
+	// is on the line-up (the class medallions).
+	function updateCard() {
+		var tip = $('skillTip');
+		var ok = S.open && S.tab === 'char' && S.cdefs && S.cst && S.tip;
+		var el = ok ? document.querySelector('[data-tip="' + S.tip + '"]') : null;
+		var html = el ? cardHtml(S.tip) : '';
+		if (!html) { tip.classList.add('hidden'); return; }
+		$('skillTipBody').innerHTML = html;
+		tip.classList.remove('hidden');
+		var r = el.getBoundingClientRect(), pr = $('panel').getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, g = 12, m = 8;
+		var tw = tip.offsetWidth, th = tip.offsetHeight;
+		if (r.left >= pr.left) clampTo(tip, pr.left - g - tw, r.top + r.height / 2 - th / 2, W, H, m);
+		else clampTo(tip, r.left + r.width / 2 - tw / 2, r.top - g - th, W, H, m);
+	}
+	function updateSkillTip() { updateCard(); }
 
 	// ---- character creation ----
 	function ccVals() {
@@ -231,52 +270,111 @@
 		for (var i = 0; i < v.length; i++) used += v[i] - S.cdefs.attrs[i].start;
 		return S.cdefs.budget - used;
 	}
+	// The steps a new character goes through. Today only the calling; name, gender, race and origin come before it later.
+	var CREATE_STEPS = [{ id: 'calling', name: 'Calling' }];
+	function ccClass() {
+		var cl = classById(S.cc.cls);
+		if (!cl && S.cdefs && S.cdefs.classes.length) { cl = S.cdefs.classes[0]; S.cc.cls = cl.id; }
+		return cl;
+	}
+	function ccPreview() { var cl = ccClass(); if (cl) send('char|preview|' + cl.id + '|' + ccVals().join(',')); }
+	function heroSrc(cl, n) { return '../art/classes/' + cl.id + '/' + n + '.png'; }
+	// The line-up: the front hero in the middle, the other two behind and to the sides. Each picture is fitted into its
+	// box (height and width), so a wide hero never hides the two behind him.
+	var LINEUP = [{ id: 'crF', cx: 365, top: 56, h: 600, w: 430 }, { id: 'crL', cx: 160, top: 92, h: 500, w: 330 }, { id: 'crR', cx: 575, top: 104, h: 480, w: 330 }];
+	function fitHero(img, p) {
+		var nw = img.naturalWidth, nh = img.naturalHeight;
+		var h = nw && nh ? Math.min(p.h, p.w * nh / nw) : p.h;
+		img.style.height = Math.round(h) + 'px';
+		img.style.top = Math.round(p.top + (p.h - h) * 0.6) + 'px';
+		img.style.left = p.cx + 'px';
+		img.style.transform = 'translateX(-50%)';
+	}
+	function renderLineup(cl) {
+		var names = cl.lineup || [];
+		LINEUP.forEach(function (p, i) {
+			var img = $(p.id), n = names[i];
+			img.classList.toggle('hidden', !n);
+			if (!n) return;
+			var src = heroSrc(cl, n);
+			img.onload = function () { fitHero(img, p); };
+			if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+			fitHero(img, p);
+		});
+	}
 	function renderCreate() {
-		var d = S.cdefs, cl = classById(S.cc.cls), h = '';
-		d.classes.forEach(function (c) { h += '<div class="cclass' + (c.id === S.cc.cls ? ' on' : '') + '" data-cc-class="' + c.id + '">' + esc(c.name) + '</div>'; });
-		$('ccClasses').innerHTML = h || '<div class="cnote">No classes found (AshanCore_Classes.ini).</div>';
-		if (cl) {
-			var start = cl.start.map(function (id) { return skDef(skIdx(id)).name; }).join(' and ');
-			$('ccClassInfo').innerHTML = esc(cl.desc) + '<br><b>Health</b> ' + cl.hp + ' + ' + cl.hpLvl + ' a level · <b>Mana</b> ' + (cl.sp || cl.spLvl ? cl.sp + ' + ' + cl.spLvl + ' a level' : 'none') + ' · <b>Starts with</b> ' + esc(start);
-		} else $('ccClassInfo').textContent = 'Choose a class. It decides what you can ever learn, and how far.';
+		var d = S.cdefs, cl = ccClass();
+		if (!cl) { $('crWhy').textContent = 'No classes found (AshanCore_Classes.ini).'; return; }
+		// left: the line-up, the name, the medallions
+		renderLineup(cl);
+		$('crName').textContent = cl.name; $('crEpithet').textContent = cl.epithet || ''; $('crDesc').textContent = cl.desc || '';
+		var mh = '<span class="crArrow" data-act="prevclass">\u2039</span>';
+		d.classes.forEach(function (c) {
+			mh += '<div class="crMed' + (c.id === cl.id ? ' on' : '') + '" data-cc-class="' + c.id + '" data-tip="class:' + c.id + '"><div class="ring">' +
+				(c.emblem ? '<img src="../art/skills/' + c.emblem + '_on.png" alt="">' : '') + '</div><span>' + esc(c.name) + '</span></div>';
+		});
+		$('crClasses').innerHTML = mh + '<span class="crArrow" data-act="nextclass">\u203a</span>';
+		// right: steps, numbers, Grandmaster list, attributes, skills
+		$('crSteps').innerHTML = CREATE_STEPS.map(function (st, i) { return '<span class="' + (st.id === 'calling' ? 'on' : '') + '">' + (i + 1) + ' \u00b7 ' + esc(st.name) + '</span>'; }).join('');
+		var pv = S.cc.preview && S.cc.preview.cls === cl.id ? S.cc.preview : null, dash = '\u2013';
+		var start = cl.start.map(function (id) { return skDef(skIdx(id)).name; }).join(', ');
+		$('crNums').innerHTML =
+			'<div><div class="lbl">Health</div><div class="big hp">' + (pv ? fmt(pv.hp) : dash) + '</div><div class="sub">' + (pv ? '+' + fmt(Math.round(pv.hpLvl)) + ' a level' : '') + '</div></div>' +
+			'<div><div class="lbl">Mana</div><div class="big mp">' + (cl.manaStat ? (pv ? fmt(pv.mp) : dash) : 'None') + '</div><div class="sub">' + (cl.manaStat && pv ? '+' + fmt(Math.round(pv.mpLvl)) + ' a level, from ' + esc(cl.manaStat) : '') + '</div></div>' +
+			'<div><div class="lbl">Stamina</div><div class="big st">' + (pv ? fmt(pv.st) : dash) + '</div><div class="sub">' + (pv ? '+' + fmt(Math.round(pv.stLvl)) + ' a level' : '') + '</div></div>' +
+			'<div><div class="lbl">Starts with</div><div style="font-size:16px;margin-top:5px">' + esc(start) + '</div></div>';
+		var gm = '';
+		for (var i = 0; i < cl.ceil.length; i++) if (cl.ceil[i] === 3) gm += '<span class="gmchip" data-tip="skill:' + skDef(i).id + '">' + esc(skDef(i).name) + '</span>';
+		$('crGM').innerHTML = '<span class="crLbl">Can reach Grandmaster in</span><div class="chips">' + gm + '</div>';
 		var v = ccVals(), left = ccLeft(), ah = '';
-		for (var i = 0; i < d.attrs.length; i++) {
-			var a = d.attrs[i], b = bonusOf(v[i]);
-			ah += '<div class="ccattr"><span class="an">' + esc(a.name) + '</span><span class="av">' + v[i] + '</span><span class="ab">' + signed(b) + '</span><div class="pm"><span class="' + (v[i] > a.min ? '' : 'off') + '" data-cc-attr="' + i + '" data-d="-1">−</span><span class="' + (v[i] < a.max && left > 0 ? '' : 'off') + '" data-cc-attr="' + i + '" data-d="1">+</span></div></div>';
+		for (var k = 0; k < d.attrs.length; k++) {
+			var at = d.attrs[k], b = bonusOf(v[k]), pctv = Math.max(0, Math.min(1, (v[k] - at.min) / Math.max(1, at.max - at.min)));
+			ah += '<div class="crAttr" data-tip="attr:' + k + '"><span class="an">' + esc(at.name) + '</span><span class="bar"><i style="width:' + (pctv * 100).toFixed(0) + '%"></i></span>' +
+				'<span class="av">' + v[k] + '</span><span class="ab ' + (b > 0 ? 'up' : b < 0 ? 'down' : '') + '">' + signed(b) + '</span>' +
+				'<span class="pmb' + (v[k] > at.min ? '' : ' off') + '" data-cc-attr="' + k + '" data-d="-1">\u2212</span><span class="pmb' + (v[k] < at.max && left > 0 ? '' : ' off') + '" data-cc-attr="' + k + '" data-d="1">+</span></div>';
 		}
-		$('ccAttrs').innerHTML = ah;
-		$('ccLeft').textContent = left + ' point' + (left === 1 ? '' : 's') + ' left of ' + d.budget;
+		$('crAttrs').innerHTML = ah;
+		$('crLeft').textContent = left;
+		$('crSeal').classList.toggle('done', left === 0);
 		var sh = '';
-		if (cl) {
-			cl.start.forEach(function (id) { var x = skIdx(id); sh += '<span class="ccsk fixed">' + icoHtml(skDef(x), true, '') + esc(skDef(x).name) + '</span>'; });
-			for (var j = 0; j < d.skills.length; j++) {
-				if (cl.ceil[j] < 0 || cl.start.indexOf(d.skills[j].id) >= 0) continue;
-				var on = S.cc.picks.indexOf(d.skills[j].id) >= 0;
-				sh += '<span class="ccsk' + (on ? ' on' : '') + '" data-cc-skill="' + d.skills[j].id + '">' + icoHtml(d.skills[j], on, '') + esc(d.skills[j].name) + '</span>';
-			}
+		cl.start.forEach(function (id) { var x = skIdx(id); sh += '<span class="ccsk fixed" data-tip="skill:' + id + '">' + icoHtml(skDef(x), true, '') + esc(skDef(x).name) + '</span>'; });
+		for (var j = 0; j < d.skills.length; j++) {
+			if (cl.ceil[j] < 0 || cl.start.indexOf(d.skills[j].id) >= 0) continue;
+			var on = S.cc.picks.indexOf(d.skills[j].id) >= 0;
+			sh += '<span class="ccsk' + (on ? ' on' : '') + '" data-cc-skill="' + d.skills[j].id + '" data-tip="skill:' + d.skills[j].id + '">' + icoHtml(d.skills[j], on, '') + esc(d.skills[j].name) + '</span>';
 		}
-		$('ccSkills').innerHTML = sh;
-		$('ccPicked').textContent = cl ? S.cc.picks.length + ' of ' + d.extraSkills + ' chosen' : '';
-		var why = !cl ? 'Choose a class.' : left !== 0 ? 'Spend all ' + d.budget + ' points (' + left + ' left).' : S.cc.picks.length !== d.extraSkills ? 'Choose ' + d.extraSkills + ' more skills.' : '';
-		$('ccWhy').textContent = why;
-		document.querySelector('[data-act="create"]').classList.toggle('off', !!why);
+		$('crSkills').innerHTML = sh;
+		$('crSkillHead').textContent = 'Two more skills \u00b7 ' + S.cc.picks.length + ' of ' + d.extraSkills;
+		var need = d.extraSkills - S.cc.picks.length;
+		var why = left !== 0 ? 'Spend all ' + d.budget + ' points (' + left + ' left).' : need > 0 ? 'Choose ' + need + ' more skill' + (need === 1 ? '' : 's') + '.' : '';
+		$('crWhy').textContent = why || 'Ready.';
+		$('crBegin').classList.toggle('off', !!why);
+		if (!pv) ccPreview();
 	}
 	function ccClick(t) {
-		var c = closestData(t, 'ccClass'), a = closestData(t, 'ccAttr'), k = closestData(t, 'ccSkill');
-		if (c) { if (S.cc.cls !== c.dataset.ccClass) { S.cc.cls = c.dataset.ccClass; S.cc.picks = []; } }
-		else if (a) {
-			var i = +a.dataset.ccAttr, dlt = +a.dataset.d, v = ccVals(), at = S.cdefs.attrs[i];
-			if (dlt > 0 && v[i] < at.max && ccLeft() > 0) v[i]++;
-			if (dlt < 0 && v[i] > at.min) v[i]--;
+		var c = closestData(t, 'ccClass'), a = closestData(t, 'ccAttr'), k = closestData(t, 'ccSkill'), act = closestData(t, 'act');
+		if (act && (act.dataset.act === 'prevclass' || act.dataset.act === 'nextclass')) {
+			var l = S.cdefs.classes, i = 0;
+			for (var n = 0; n < l.length; n++) if (l[n].id === S.cc.cls) i = n;
+			i = (i + (act.dataset.act === 'nextclass' ? 1 : l.length - 1)) % l.length;
+			S.cc.cls = l[i].id; S.cc.picks = []; S.cc.preview = null;
+		} else if (c) {
+			if (S.cc.cls !== c.dataset.ccClass) { S.cc.cls = c.dataset.ccClass; S.cc.picks = []; S.cc.preview = null; }
+		} else if (a) {
+			var i2 = +a.dataset.ccAttr, dlt = +a.dataset.d, v = ccVals(), at = S.cdefs.attrs[i2];
+			if (dlt > 0 && v[i2] < at.max && ccLeft() > 0) v[i2]++;
+			if (dlt < 0 && v[i2] > at.min) v[i2]--;
+			S.cc.preview = null;
 		} else if (k) {
 			var id = k.dataset.ccSkill, p = S.cc.picks.indexOf(id);
 			if (p >= 0) S.cc.picks.splice(p, 1); else if (S.cc.picks.length < S.cdefs.extraSkills) S.cc.picks.push(id);
 		} else return false;
 		renderCreate();
+		updateCard();
 		return true;
 	}
 	function ccSend() {
-		if (!S.cc.cls || ccLeft() !== 0 || S.cc.picks.length !== S.cdefs.extraSkills) return;
+		if (!ccClass() || ccLeft() !== 0 || S.cc.picks.length !== S.cdefs.extraSkills) return;
 		send('char|create|' + S.cc.cls + '|' + ccVals().join(',') + '|' + S.cc.picks.join('|'));
 	}
 
@@ -327,8 +425,8 @@
 		for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
 		setHover('');
 		updateTooltip(true);
-		S.skHover = '';
-		if (t === 'char') renderCharPage(); else $('skillTip').classList.add('hidden');
+		S.skHover = ''; S.tip = '';
+		if (t === 'char') renderCharPage(); else { $('skillTip').classList.add('hidden'); $('crArt').classList.add('hidden'); }
 	}
 
 	function itemEl(it, cls) {
@@ -590,8 +688,9 @@
 			if (id !== S.skHover) {
 				var old = document.querySelector('.sk.sel'); if (old) old.classList.remove('sel');
 				S.skHover = id; if (sr && id) sr.classList.add('sel');
-				updateSkillTip();
 			}
+			var te = closestData(t, 'tip'), key = te ? te.dataset.tip : '';
+			if (key !== S.tip) { S.tip = key; updateCard(); }
 		}
 		updateHeld(); updateGhost(); updateTooltip();
 	}
@@ -659,7 +758,7 @@
 			$('cursor').classList.toggle('hidden', !o);
 			S.shift = false;
 			if (o) setTab('pack');
-			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
+			if (!o) { document.body.classList.remove('tabfull'); S.hover = ''; T.vis = false; $('tooltip').classList.add('hidden'); $('tipWorn').classList.add('hidden'); $('skillTip').classList.add('hidden'); S.skHover = ''; S.tip = ''; $('held').classList.add('hidden'); $('ghost').classList.add('hidden'); }
 			if (S.hud) renderHud(S.hud);
 			if (S.inv && o) renderInv(S.inv);
 		},
@@ -670,6 +769,21 @@
 		charDefs: function (d) { S.cdefs = d; if (S.tab === 'char') renderCharPage(); },
 		charState: function (c) { S.cst = c; if (S.tab === 'char') renderCharPage(); },
 		charMsg: function (text, ok) { charMsg(text, ok); },
+		charPreview: function (p) { S.cc.preview = p; if (S.tab === 'char' && S.cst && !S.cst.created) renderCreate(); },
+		// UI autopilot: load every class's line-up and report "test|art|<loaded>|<total>|<missing,...>|".
+		artCheck: function () {
+			var list = [];
+			(S.cdefs ? S.cdefs.classes : []).forEach(function (cl) { (cl.lineup || []).forEach(function (n) { list.push(heroSrc(cl, n)); }); });
+			var done = 0, ok = 0, miss = [];
+			function fin() { if (++done === list.length) send('test|art|' + ok + '|' + list.length + '|' + miss.join(',') + '|'); }
+			if (!list.length) { send('test|art|0|0||'); return; }
+			list.forEach(function (src) {
+				var im = new Image();
+				im.onload = function () { ok++; fin(); };
+				im.onerror = function () { miss.push(src.replace('../art/classes/', '')); fin(); };
+				im.src = src;
+			});
+		},
 		calib: function () { send('calib|' + S.mx + '|' + window.innerWidth); },
 		// UI autopilot: count what is drawn and tell the game
 		// ("test|page|<items>|<held>|<state seq>|<open tab>|<skill rows>|<sheet level>|<create shown>|").

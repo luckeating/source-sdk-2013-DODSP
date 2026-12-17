@@ -125,6 +125,46 @@ namespace Ashan::Char
 			{ "athletics", "Athletics", kOther, kSpeed, "boot", { "+stamina per skill point", "Double the effect", "Triple the effect", "Five times the effect" }, { true, true, true, true } },
 		};
 		// clang-format on
+		// What each skill is, in a line (the skill card). Same order as kSkills.
+		constexpr const char* kSkillDesc[kSkillCount] = {
+			"Long blades, one hand or two. The weapon of knights.",
+			"Axes of every size, from the woodsman's hatchet to the battleaxe.",
+			"Maces, clubs and warhammers: blunt weight that cares little for armour.",
+			"Short blades. Quick, quiet, and the only weapon a novice may carry in the off hand.",
+			"Spears and polearms: reach that keeps an enemy at a distance. (No spears in the game yet.)",
+			"The fighting staff, a traveller's weapon and a wizard's last defence.",
+			"Bows. The longest reach of any weapon.",
+			"Crossbows: slower to load than a bow, harder to resist.",
+			"Fists, feet and elbows, trained until they are weapons.",
+			"Mastery of melee itself: every hand-held weapon becomes quicker and deadlier.",
+			"Leather and hide armour, and the art of moving freely in it.",
+			"Chain and scale mail: the soldier's armour.",
+			"Plate armour: the heaviest protection there is, for those trained to bear it.",
+			"Shields, from bucklers to tower shields.",
+			"Not being where the blow lands. Works without armour; at Grandmaster, in leather too.",
+			"Fire magic: destruction, heat and light. Spells arrive with the magic rework.",
+			"Water magic: ice, healing waters and the tides. Spells arrive with the magic rework.",
+			"Earth magic: stone, strength and slowing. Spells arrive with the magic rework.",
+			"Air magic: lightning, wind and flight. Spells arrive with the magic rework.",
+			"Prime magic: the raw stuff of spells, dispelling and shaping. Spells arrive with the magic rework.",
+			"Light magic: healing, blessing and protection. Spells arrive with the magic rework.",
+			"Dark magic: curses, fear and the drain of life. Spells arrive with the magic rework.",
+			"Calm, practised breathing that deepens your well of mana.",
+			"The study of written magic: copying scrolls into books and reading them aloud.",
+			"An eye for what others miss: traps, hidden doors and treasure.",
+			"Finding and disarming the traps that guard chests and doors.",
+			"Opening locks without the key.",
+			"Moving unseen and unheard.",
+			"Taking what is not yours without being noticed.",
+			"Haggling. Better prices when buying and selling.",
+			"Working metal: repairing and improving weapons and armour.",
+			"Brewing potions from herbs and reagents.",
+			"Knowing what an item is, and what it can do, without paying a sage.",
+			"Knowing an enemy at a glance: its health, its level, its weaknesses.",
+			"Hard training that toughens the body. More health.",
+			"A quick mind that learns from everything. More experience from all sources.",
+			"Running, climbing and swimming. More stamina.",
+		};
 		constexpr const char* kRankName[4] = { "Normal", "Expert", "Master", "Grandmaster" };
 		constexpr int         kRankNeeds[4] = { 1, 4, 7, 10 };  // skill value a rank needs (C4)
 		constexpr int         kRankMult[4] = { 1, 2, 3, 5 };    // "double / triple / five times the effect"
@@ -192,7 +232,8 @@ namespace Ashan::Char
 		};
 		struct ClassDef
 		{
-			std::string                  id, name, desc;
+			std::string                  id, name, desc, epithet, emblem;  // emblem: a skill icon name (art/skills)
+			std::vector<std::string>     lineup;  // the creation screen's heroes, front first (art/classes/<Class>/<file>)
 			int                          hp0{ 30 }, hpLvl{ 4 }, sp0{ 0 }, spLvl{ 0 };
 			ManaStat                     manaStat{ ManaStat::kNone };
 			std::array<int, kSkillCount> ceiling{};  // -1 none .. 3 Grandmaster
@@ -274,6 +315,12 @@ namespace Ashan::Char
 						c.name = v;
 					} else if (key == "description") {
 						c.desc = v;
+					} else if (key == "epithet") {
+						c.epithet = v;
+					} else if (key == "emblem") {
+						c.emblem = v;
+					} else if (key == "lineup") {
+						c.lineup = SplitList(v);
 					} else if (key == "health") {
 						std::tie(c.hp0, c.hpLvl) = TwoInts(v);
 					} else if (key == "mana") {
@@ -414,6 +461,7 @@ namespace Ashan::Char
 		int             V(int s) { return g_s.value[s]; }
 		int             R(int s) { return g_s.rank[s]; }
 		bool            RankAtLeast(int s, int r) { return Learned(s) && g_s.rank[s] >= r; }
+		int             SkillPts(int s) { return Learned(s) ? g_s.value[s] * kRankMult[(std::max)(0, g_s.rank[s])] : 0; }
 
 		long long TotalXP(int a_level) { return static_cast<long long>(a_level) * (a_level - 1) * 500; }  // GrayFace
 		int       PointsAtLevel(int a_l) { return a_l <= 1 ? 0 : 5 + a_l / 10; }
@@ -598,6 +646,77 @@ namespace Ashan::Char
 			return w;
 		}
 
+		// ---- Vitals: the one place health, mana and stamina are worked out. Effects (Compute), the creation preview
+		// and the sheet's "now" lines all call these, so a number shown can never differ from the number applied.
+		int ManaBonus(const ClassDef* a_c, int a_intB, int a_perB)
+		{
+			if (!a_c) return 0;
+			switch (a_c->manaStat) {
+			case ManaStat::kIntellect: return a_intB;
+			case ManaStat::kPersonality: return a_perB;
+			case ManaStat::kBoth: return (std::max)(a_intB, a_perB);
+			default: return 0;
+			}
+		}
+		bool  Caster(const ClassDef* a_c) { return a_c && (a_c->sp0 > 0 || a_c->spLvl > 0); }
+		float HealthPerLevel(const ClassDef* a_c) { return (a_c ? a_c->hpLvl : 4) * Settings::GetCharacter().healthScale; }
+		float ManaPerLevel(const ClassDef* a_c) { return Caster(a_c) ? a_c->spLvl * Settings::GetCharacter().magickaScale : 0.0f; }
+		float BodyBuildingHealth(const ClassDef* a_c, int a_pts) { return a_pts * HealthPerLevel(a_c); }  // points x rank multiple
+		float MeditationMana(const ClassDef* a_c, int a_pts) { return Caster(a_c) ? a_pts * (std::max)(1, a_c->spLvl) * Settings::GetCharacter().magickaScale : 0.0f; }
+		float AthleticsStamina(int a_pts) { return 5.0f * a_pts; }
+		float HealthOf(const ClassDef* a_c, int a_level, int a_endB, int a_bbPts)
+		{
+			const int hp0 = a_c ? a_c->hp0 : 30;
+			return (std::max)(10.0f, hp0 * Settings::GetCharacter().healthScale + HealthPerLevel(a_c) * (a_level + a_endB) + BodyBuildingHealth(a_c, a_bbPts));
+		}
+		float ManaOf(const ClassDef* a_c, int a_level, int a_intB, int a_perB, int a_medPts)
+		{
+			if (!Caster(a_c)) return 0.0f;
+			return (std::max)(0.0f, a_c->sp0 * Settings::GetCharacter().magickaScale + ManaPerLevel(a_c) * (a_level + ManaBonus(a_c, a_intB, a_perB)) + MeditationMana(a_c, a_medPts));
+		}
+		float StaminaOf(int a_level, int a_endB, int a_athPts)
+		{
+			const auto& cfg = Settings::GetCharacter();
+			return (std::max)(10.0f, cfg.staminaBase + cfg.staminaPerLevel * a_level + cfg.staminaPerEndurance * a_endB + AthleticsStamina(a_athPts));
+		}
+
+		float Vanilla(float a_points);
+		constexpr float kSpeechPerPersonality = 2.0f;  // Skyrim's Speech (prices) per Personality bonus point
+
+		// Attack with a weapon skill (Might and Magic's attack bonus), and the Skyrim weapon skill it becomes. One owner:
+		// Compute uses these for the weapon skills Skyrim reads, the sheet's "now" line shows them.
+		int ArmsmasterBonus() { return Learned(kArmsmaster) ? V(kArmsmaster) * (R(kArmsmaster) >= 3 ? 2 : 1) : 0; }
+		int AttackOf(int s)
+		{
+			int a = (s >= 0 && Learned(s)) ? V(s) : 0;
+			if (s >= 0 && IsMelee(s) && RankAtLeast(kArmsmaster, 1)) a += ArmsmasterBonus();
+			if (s == kUnarmed && RankAtLeast(kUnarmed, 2)) a += V(kUnarmed);
+			return a;
+		}
+		float WeaponAV(int s)
+		{
+			const auto& cfg = Settings::GetCharacter();
+			return Vanilla(static_cast<float>(AttackOf(s)) + cfg.vanillaPerAccuracy / (std::max)(0.01f, cfg.vanillaPerPoint) * AB(kAccuracy));
+		}
+
+		// Armour class one skill gives right now (0 if it does not apply to what is worn). The one owner of these rules:
+		// Compute adds them up, the sheet's "now" line shows each.
+		int SkillArmour(int a_s, const Worn& a_w, int a_rightSkill)
+		{
+			if (!Learned(a_s)) return 0;
+			const bool unarmoured = a_w.leather + a_w.chain + a_w.plate == 0;
+			const bool leatherOnly = a_w.chain + a_w.plate == 0;
+			switch (a_s) {
+			case kLeather: return a_w.leather > 0 ? V(kLeather) * (RankAtLeast(kLeather, 2) ? 2 : 1) : 0;
+			case kChain: return a_w.chain > 0 ? V(kChain) : 0;
+			case kPlate: return a_w.plate > 0 ? V(kPlate) : 0;
+			case kShield: return a_w.shield ? V(kShield) * (RankAtLeast(kShield, 2) ? 2 : 1) : 0;
+			case kDodging: return (unarmoured || (leatherOnly && R(kDodging) >= 3)) ? V(kDodging) * ((std::min)(R(kDodging), 2) + 1) : 0;
+			case kSword: return a_rightSkill == kSword && RankAtLeast(kSword, 3) ? V(kSword) : 0;
+			default: return 0;
+			}
+		}
+
 		float Vanilla(float a_points)
 		{
 			const auto& c = Settings::GetCharacter();
@@ -610,45 +729,21 @@ namespace Ashan::Char
 			Targets     t;
 			t.level = g_s.level;
 			const auto* cls = Cls();
-			const int   hp0 = cls ? cls->hp0 : 30, hpLvl = cls ? cls->hpLvl : 4, sp0 = cls ? cls->sp0 : 0, spLvl = cls ? cls->spLvl : 0;
 			const int   lvl = g_s.level;
-			auto        mult = [](int s) { return Learned(s) ? kRankMult[(std::max)(0, R(s))] : 0; };
 
-			// Health: class start + per level x (level + Endurance bonus); Body Building adds class-per-level x points x rank.
-			float hp = (hp0 + hpLvl * (lvl + AB(kEndurance))) * cfg.healthScale;
-			hp += static_cast<float>(V(kBodyBuilding) * mult(kBodyBuilding) * hpLvl) * cfg.healthScale;
-			t.base[RE::ActorValue::kHealth] = (std::max)(10.0f, hp);
-			// Magicka: casters only, from Intellect, Personality or the better of the two; Meditation like Body Building.
-			float mp = 0.0f;
-			if (cls && (cls->sp0 > 0 || cls->spLvl > 0)) {
-				int stat = 0;
-				switch (cls->manaStat) {
-				case ManaStat::kIntellect: stat = AB(kIntellect); break;
-				case ManaStat::kPersonality: stat = AB(kPersonality); break;
-				case ManaStat::kBoth: stat = (std::max)(AB(kIntellect), AB(kPersonality)); break;
-				default: break;
-				}
-				mp = (sp0 + spLvl * (lvl + stat)) * cfg.magickaScale;
-				mp += static_cast<float>(V(kMeditation) * mult(kMeditation) * (std::max)(1, spLvl)) * cfg.magickaScale;
-			}
-			t.base[RE::ActorValue::kMagicka] = (std::max)(0.0f, mp);
-			// Stamina (Skyrim's, Might and Magic had none): base, level, Endurance, Athletics.
-			t.base[RE::ActorValue::kStamina] = (std::max)(10.0f, cfg.staminaBase + cfg.staminaPerLevel * lvl + cfg.staminaPerEndurance * AB(kEndurance) +
-			                                                       5.0f * V(kAthletics) * mult(kAthletics));
+			// Health, mana, stamina: the shared vitals formulas (class numbers, level, attribute bonus, skill shares).
+			t.base[RE::ActorValue::kHealth] = HealthOf(cls, lvl, AB(kEndurance), SkillPts(kBodyBuilding));
+			t.base[RE::ActorValue::kMagicka] = ManaOf(cls, lvl, AB(kIntellect), AB(kPersonality), SkillPts(kMeditation));
+			t.base[RE::ActorValue::kStamina] = StaminaOf(lvl, AB(kEndurance), SkillPts(kAthletics));
 
 			// Weapons in hand.
 			auto*     right = HandWeapon(a_p, false);
 			auto*     left = HandWeapon(a_p, true);
 			const int rs = WeaponSkill(right);
 			const int ls = left ? WeaponSkill(left) : -1;
-			const int arms = Learned(kArmsmaster) ? V(kArmsmaster) * (R(kArmsmaster) >= 3 ? 2 : 1) : 0;
-			auto      attackOf = [&](int s) {
-                int a = (s >= 0 && Learned(s)) ? V(s) : 0;
-                if (s >= 0 && IsMelee(s) && RankAtLeast(kArmsmaster, 1)) a += arms;
-                if (s == kUnarmed && RankAtLeast(kUnarmed, 2)) a += V(kUnarmed);
-                return a;
-			};
-			auto weaponAV = [&](int s) { return Vanilla(static_cast<float>(attackOf(s)) + cfg.vanillaPerAccuracy / (std::max)(0.01f, cfg.vanillaPerPoint) * AB(kAccuracy)); };
+			const int arms = ArmsmasterBonus();
+			auto      attackOf = [](int s) { return AttackOf(s); };
+			auto      weaponAV = [](int s) { return WeaponAV(s); };
 			auto bestOf = [&](std::initializer_list<int> a_list) {
 				int best = kSword;
 				for (const int s : a_list) {
@@ -701,17 +796,12 @@ namespace Ashan::Char
 				t.base[RE::ActorValue::kUnarmedDamage] = u;
 			}
 
-			// Armour: Might and Magic's armour class per point, in Skyrim armour rating.
+			// Armour: Might and Magic's armour class per point, in Skyrim armour rating, on top of the gear's own.
 			const auto w = WornArmour(a_p);
 			int        ac = 0;
-			if (w.leather > 0 && Learned(kLeather)) ac += V(kLeather) * (RankAtLeast(kLeather, 2) ? 2 : 1);
-			if (w.chain > 0 && Learned(kChain)) ac += V(kChain);
-			if (w.plate > 0 && Learned(kPlate)) ac += V(kPlate);
-			if (w.shield && Learned(kShield)) ac += V(kShield) * (RankAtLeast(kShield, 2) ? 2 : 1);
-			const bool unarmoured = w.leather + w.chain + w.plate == 0;
-			const bool leatherOnly = w.chain + w.plate == 0;
-			if (Learned(kDodging) && (unarmoured || (leatherOnly && R(kDodging) >= 3))) ac += V(kDodging) * ((std::min)(R(kDodging), 2) + 1);
-			if (right && rs == kSword && RankAtLeast(kSword, 3)) ac += V(kSword);
+			for (const int s : { kLeather, kChain, kPlate, kShield, kDodging, kSword }) {
+				ac += SkillArmour(s, w, right ? rs : -1);
+			}
 			t.base[RE::ActorValue::kDamageResist] = ac * cfg.armourPerPoint;
 
 			// Skyrim's other skills.
@@ -724,7 +814,7 @@ namespace Ashan::Char
 			t.base[RE::ActorValue::kSneak] = Vanilla(pts(kStealth));
 			t.base[RE::ActorValue::kAlchemy] = Vanilla(pts(kAlchemy));
 			t.base[RE::ActorValue::kSmithing] = Vanilla(pts(kSmithing));
-			t.base[RE::ActorValue::kSpeech] = RankAtLeast(kMerchant, 3) ? 100.0f : (std::clamp)(Vanilla(pts(kMerchant)) + 2.0f * AB(kPersonality), 0.0f, 100.0f);
+			t.base[RE::ActorValue::kSpeech] = RankAtLeast(kMerchant, 3) ? 100.0f : (std::clamp)(Vanilla(pts(kMerchant)) + kSpeechPerPersonality * AB(kPersonality), 0.0f, 100.0f);
 			auto best = [&](std::initializer_list<int> l) {
 				int m = 0;
 				for (const int s : l) m = (std::max)(m, Learned(s) ? V(s) : 0);
@@ -1013,6 +1103,48 @@ namespace Ashan::Char
 		}
 
 		// ---- what the page draws ------------------------------------------------------------------------------------------
+		// The attribute cards. Every number comes from the settings Effects uses, and the class lists from the
+		// classes file, so a card can never describe a rule the game does not apply.
+		std::pair<std::string, std::string> AttrText(int a)
+		{
+			const auto& c = Settings::GetCharacter();
+			auto manaFrom = [](ManaStat a_st) {
+				std::string out;
+				for (const auto& k : g_classes) {
+					if (!Caster(&k)) continue;
+					const bool both = k.manaStat == ManaStat::kBoth;
+					if (k.manaStat == a_st || both) {
+						out += (out.empty() ? "" : ", ") + k.name + (both ? " (whichever of Intellect and Personality is higher)" : "");
+					}
+				}
+				return out.empty() ? std::string("no class yet") : out;
+			};
+			switch (a) {
+			case kMight: return { "Strength behind a blow.", std::format("Each bonus point adds {:g}% to the damage of every melee weapon and of your fists. Bows and crossbows are not affected.", c.mightDamage * 100) };
+			case kIntellect: return { "A trained mind.", "Mana for: " + manaFrom(ManaStat::kIntellect) + ". Each bonus point counts as one more level of mana for your class." };
+			case kPersonality: return { "Force of will and of character.", "Mana for: " + manaFrom(ManaStat::kPersonality) + std::format(". Each bonus point counts as one more level of mana for your class, and adds {:g} to Skyrim's Speech (better prices).", kSpeechPerPersonality) };
+			case kEndurance: return { "Toughness.", std::format("Each bonus point is worth one more level of your class's health, and adds {:g} stamina.", c.staminaPerEndurance) };
+			case kAccuracy: return { "A steady hand.", std::format("Each bonus point adds {:g} to every weapon skill, which raises weapon damage. When combat is rebuilt, Accuracy becomes your chance to hit.", c.vanillaPerAccuracy) };
+			case kSpeed: return { "Quickness.", std::format("Each bonus point makes every attack {:g}% faster, up to {:g}% faster in all.", c.speedRecovery * 100, (c.recoveryCap - 1.0f) * 100) };
+			case kLuck: return { "Fortune's favour.", std::format("Each bonus point adds {:g}% to every resistance: fire, frost, shock, magic, poison and disease. A negative bonus costs nothing.", c.luckResist) };
+			default: return { "", "" };
+			}
+		}
+		// "0 at 13, +1 at 15, ..." read off Bonus() itself.
+		std::string BonusSteps()
+		{
+			std::string out;
+			int last = Bonus(12);
+			for (int v = 13; v <= 30; ++v) {
+				const int b = Bonus(v);
+				if (b != last || v == 13) {
+					out += (out.empty() ? "" : ", ") + std::format("{}{} at {}", b > 0 ? "+" : "", b, v);
+					last = b;
+				}
+			}
+			return out;
+		}
+
 		std::string DefsJson()
 		{
 			const auto& cfg = Settings::GetCharacter();
@@ -1026,7 +1158,7 @@ namespace Ashan::Char
 					eff.raw(e);
 					live.raw(d.live[r] ? "true" : "false");
 				}
-				skills.raw(Json::Obj().s("id", d.id).s("name", d.name).s("group", kGroupId[d.group]).s("attr", kAttrName[d.attr]).s("icon", d.icon ? d.icon : "").raw("eff", eff.str()).raw("live", live.str()).str());
+				skills.raw(Json::Obj().s("id", d.id).s("name", d.name).s("group", kGroupId[d.group]).s("attr", kAttrName[d.attr]).s("icon", d.icon ? d.icon : "").s("desc", kSkillDesc[i]).raw("eff", eff.str()).raw("live", live.str()).str());
 			}
 			Json::Arr classes;
 			for (const auto& c : g_classes) {
@@ -1039,11 +1171,20 @@ namespace Ashan::Char
 					Json::Esc(e, kSkills[s].id);
 					start.raw(e);
 				}
-				classes.raw(Json::Obj().s("id", c.id).s("name", c.name).s("desc", c.desc).n("hp", c.hp0).n("hpLvl", c.hpLvl).n("sp", c.sp0).n("spLvl", c.spLvl).raw("ceil", ceil.str()).raw("start", start.str()).str());
+				Json::Arr lineup;
+				for (const auto& f : c.lineup) {
+					std::string e;
+					Json::Esc(e, f);
+					lineup.raw(e);
+				}
+				const char* stat = c.manaStat == ManaStat::kIntellect ? "Intellect" : c.manaStat == ManaStat::kPersonality ? "Personality" : c.manaStat == ManaStat::kBoth ? "Intellect or Personality" : "";
+				classes.raw(Json::Obj().s("id", c.id).s("name", c.name).s("desc", c.desc).s("epithet", c.epithet).s("emblem", c.emblem).s("manaStat", Caster(&c) ? stat : "")
+								.n("hpLvl", HealthPerLevel(&c)).n("spLvl", ManaPerLevel(&c)).raw("ceil", ceil.str()).raw("start", start.str()).raw("lineup", lineup.str()).str());
 			}
 			Json::Arr attrs;
 			for (int a = 0; a < kAttrCount; ++a) {
-				attrs.raw(Json::Obj().s("id", kAttrId[a]).s("name", kAttrName[a]).n("start", kStart[a]).n("min", kMin[a]).n("max", kMax[a]).str());
+				const auto [quip, body] = AttrText(a);
+				attrs.raw(Json::Obj().s("id", kAttrId[a]).s("name", kAttrName[a]).n("start", kStart[a]).n("min", kMin[a]).n("max", kMax[a]).s("quip", quip).s("desc", body).str());
 			}
 			Json::Arr bonus;
 			for (int v = 0; v <= 30; ++v) {
@@ -1053,7 +1194,59 @@ namespace Ashan::Char
 			for (int r = 0; r < 4; ++r) {
 				gold.raw(std::to_string(GoldFor(r)));
 			}
-			return Json::Obj().raw("skills", skills.str()).raw("classes", classes.str()).raw("attrs", attrs.str()).raw("bonus", bonus.str()).n("budget", cfg.creationBudget).n("extraSkills", 2).raw("gold", gold.str()).raw("needs", "[1,4,7,10]").str();
+			return Json::Obj().raw("skills", skills.str()).raw("classes", classes.str()).raw("attrs", attrs.str()).raw("bonus", bonus.str()).n("budget", cfg.creationBudget).n("extraSkills", 2).raw("gold", gold.str()).raw("needs", "[1,4,7,10]").s("bonusSteps", BonusSteps()).str();
+		}
+
+		// The sheet's "now" line: what this skill does for you at this moment, from the same helpers Effects applies.
+		std::string NowText(RE::PlayerCharacter* a_p, int s)
+		{
+			if (!Learned(s)) {
+				return "";
+			}
+			const auto& cfg = Settings::GetCharacter();
+			const auto* cls = Cls();
+			auto*       o = a_p->AsActorValueOwner();
+			auto        av = [o](RE::ActorValue v) { return static_cast<int>(std::lround(o->GetBaseActorValue(v))); };
+			auto*       right = HandWeapon(a_p, false);
+			const int   rs = right ? WeaponSkill(right) : -1;
+			const auto  w = WornArmour(a_p);
+			auto armour = [&](const char* a_where) {
+				const int now = SkillArmour(s, w, rs);
+				if (now > 0) return std::format("+{:g} armour", now * cfg.armourPerPoint);
+				const int pts = s == kLeather || s == kShield ? V(s) * (RankAtLeast(s, 2) ? 2 : 1) : s == kDodging ? V(s) * ((std::min)(R(s), 2) + 1) : V(s);
+				return std::format("+{:g} armour {}", pts * cfg.armourPerPoint, a_where);
+			};
+			switch (s) {
+			case kSword: case kAxe: case kMace: case kDagger: case kBow: case kCrossbow: case kUnarmed:
+				return std::format("Attack {}, Skyrim weapon skill {:.0f}", AttackOf(s), WeaponAV(s));
+			case kSpear: return std::format("Attack {} (no spears in the game yet)", AttackOf(s));
+			case kStaff: return std::format("Attack {} (fighting staves arrive with combat)", AttackOf(s));
+			case kArmsmaster: return std::format("+{} attack with every melee weapon", ArmsmasterBonus());
+			case kLeather: return armour("in leather");
+			case kChain: return armour("in chain");
+			case kPlate: return armour("in plate");
+			case kShield: return armour("with a shield");
+			case kDodging: return armour(R(s) >= 3 ? "unarmoured or in leather" : "unarmoured");
+			case kFire: case kWater: case kAir: return std::format("Skyrim's Destruction {} until Ashan's spells arrive", av(RE::ActorValue::kDestruction));
+			case kEarth: case kPrime: return std::format("Skyrim's Alteration {} until Ashan's spells arrive", av(RE::ActorValue::kAlteration));
+			case kLight: return std::format("Skyrim's Restoration {} until Ashan's spells arrive", av(RE::ActorValue::kRestoration));
+			case kDark: return std::format("Skyrim's Illusion {} until Ashan's spells arrive", av(RE::ActorValue::kIllusion));
+			case kMeditation: return Caster(cls) ? std::format("+{:.0f} mana", MeditationMana(cls, SkillPts(s))) : "Your class has no mana";
+			case kBodyBuilding: return std::format("+{:.0f} health", BodyBuildingHealth(cls, SkillPts(s)));
+			case kAthletics: return std::format("+{:.0f} stamina", AthleticsStamina(SkillPts(s)));
+			case kLearning: { static constexpr int per[4] = { 1, 2, 3, 5 }; return std::format("+{}% experience", V(s) * per[R(s)]); }
+			case kLockpicking: return std::format("Skyrim's Lockpicking {}", av(RE::ActorValue::kLockpicking));
+			case kStealth: return std::format("Skyrim's Sneak {}", av(RE::ActorValue::kSneak));
+			case kStealing: return std::format("Skyrim's Pickpocket {}", av(RE::ActorValue::kPickpocket));
+			case kMerchant: return std::format("Skyrim's Speech {}", av(RE::ActorValue::kSpeech));
+			case kSmithing: return std::format("Skyrim's Smithing {}", av(RE::ActorValue::kSmithing));
+			case kAlchemy: return std::format("Skyrim's Alchemy {}", av(RE::ActorValue::kAlchemy));
+			case kIdMonster: return R(s) >= 3 ? "Enemy bar: health, level and resistances" : R(s) >= 1 ? "Enemy bar: health and level" : "Enemy bar: health";
+			case kScholarship: return "Arrives with the spellbook";
+			case kPerception: case kDisarm: return "Arrives with traps";
+			case kIdItem: return "Arrives with item affixes";
+			default: return "";
+			}
 		}
 
 		std::string StateJson()
@@ -1076,7 +1269,7 @@ namespace Ashan::Char
 			o.raw("attrs", attrs.str());
 			Json::Arr sk;
 			for (int i = 0; i < kSkillCount; ++i) {
-				sk.raw(Json::Obj().n("v", g_s.value[i]).n("r", g_s.rank[i]).n("c", cls ? cls->ceiling[i] : -1).str());
+				sk.raw(Json::Obj().n("v", g_s.value[i]).n("r", g_s.rank[i]).n("c", cls ? cls->ceiling[i] : -1).s("now", p ? NowText(p, i) : std::string()).str());
 			}
 			o.raw("skills", sk.str());
 			if (g_hall >= 0 && g_hall < static_cast<int>(g_halls.size())) {
@@ -1124,6 +1317,26 @@ namespace Ashan::Char
 		}
 
 		// ---- commands ------------------------------------------------------------------------------------------------------
+		// Creation's live numbers: what this class with these attributes would start with, from the shared vitals
+		// formulas (the page never works them out itself).
+		void Preview(const std::vector<std::string>& p)
+		{
+			const auto* cls = p.size() > 2 ? FindClass(p[2]) : nullptr;
+			const auto  vals = SplitList(p.size() > 3 ? p[3] : "");
+			std::array<int, kAttrCount> a{};
+			for (int i = 0; i < kAttrCount; ++i) {
+				try { a[i] = i < static_cast<int>(vals.size()) ? std::stoi(vals[i]) : kStart[i]; } catch (...) { a[i] = kStart[i]; }
+			}
+			if (!cls) {
+				return;
+			}
+			const int  endB = Bonus(a[kEndurance]), intB = Bonus(a[kIntellect]), perB = Bonus(a[kPersonality]);
+			const auto j = Json::Obj().s("cls", cls->id).n("hp", static_cast<int>(std::lround(HealthOf(cls, 1, endB, 0)))).n("hpLvl", HealthPerLevel(cls))
+			                   .n("mp", static_cast<int>(std::lround(ManaOf(cls, 1, intB, perB, 0)))).n("mpLvl", ManaPerLevel(cls))
+			                   .n("st", static_cast<int>(std::lround(StaminaOf(1, endB, 0)))).n("stLvl", Settings::GetCharacter().staminaPerLevel).str();
+			Overlay::PostScript("window.AshanUI && AshanUI.charPreview(" + j + ");", "charpreview");
+		}
+
 		void Create(const std::vector<std::string>& p)
 		{
 			// char|create|class|m,i,p,e,a,s,l|skillA|skillB
@@ -1382,6 +1595,10 @@ namespace Ashan::Char
 		std::scoped_lock l(g_lock);
 		const auto&      verb = a_parts[1];
 		const int        s = a_parts.size() > 2 ? SkillIndex(a_parts[2]) : -1;
+		if (verb == "preview") {
+			Preview(a_parts);
+			return;  // nothing changed: no apply, no push
+		}
 		if (verb == "create") {
 			Create(a_parts);
 		} else if (!g_s.created) {
